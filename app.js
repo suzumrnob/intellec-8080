@@ -74,7 +74,7 @@ if(isCall||isRst){tempBp=(cpu.pc+(isCall?3:1))&0xffff;cpu.step();if(cpu.pc===tem
 function reset(){running=false;cpu.reset();kbd.length=0;
 if(mode==='isis'){isis.boot();refresh(true);start();return}
 cpu.pc=0xf800;term.put(13);term.put(10);if(mode==='cpm'){sendKeys('B\r');setStatus('CP/M 2.2 を C: から起動します（モニタの B コマンド）');}else setStatus('リセット');refresh(true);start()}
-function setMode(m){mode=m;$('mode').value=m;document.body.classList.toggle('isis',m==='isis');if(m!=='isis'){isis.state='off';term.clear()}dsTarget();reset();crt.focus()}
+function setMode(m){mode=m;$('mode').value=m;document.body.classList.toggle('isis',m==='isis');document.body.classList.toggle('cpm',m==='cpm');if(m!=='isis'){isis.state='off';term.clear()}dsTarget();reset();crt.focus()}
 // ===== CP/M モード：コンパイル結果を CP/M ディスクの .COM にし、0100H から実行する =====
 function dsTarget(){const n=$('dsname'),b=$('dssave');if(!n||!b)return;const c=mode==='cpm';b.textContent=c?'CP/M ディスクに保存':'ISIS ディスクに保存';n.value=(c?'C:':':F0:')+n.value.replace(/^(:F\d:|[A-P]:)/i,'')}
 function cpmActive(){return typeof CPM!=='undefined'&&mem[0]===0xC3&&mem[5]===0xC3&&(mem[6]|mem[7]<<8)>=0x8000}
