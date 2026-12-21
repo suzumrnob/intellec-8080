@@ -99,7 +99,7 @@ body.isis #crt{border-color:#26201a}
 </style>
 <section>
 <div class="tabs" role="tablist">
-<button class="on" data-p="p-asm">アセンブラ</button>
+<button class="on" data-p="p-asm">アセンブラ / PL/M</button>
 <button data-p="p-disk">ディスク</button>
 <button data-p="p-tape">紙テープ</button>
 <button data-p="p-prn">プリンタ</button>
@@ -108,6 +108,7 @@ body.isis #crt{border-color:#26201a}
 </div>
 <div class="pane" id="p-asm">
 <div class="bar" style="margin-bottom:8px">
+<select id="lang" aria-label="言語"><option value="asm">アセンブラ</option><option value="plm">PL/M-80</option></select>
 <select id="sample" aria-label="サンプル"></select>
 <button id="asm">アセンブル</button>
 <button id="asmrun" class="pri">アセンブルして実行</button>
@@ -169,12 +170,22 @@ body.isis #crt{border-color:#26201a}
 <tr><td>ATTRIB f W1</td><td>属性（I 非表示、S システム、W 書き込み禁止、F フォーマット）</td></tr>
 <tr><td>FORMAT :F1:</td><td>ドライブを空にする（Y で実行）</td></tr>
 <tr><td>ASM f.ASM</td><td>アセンブル。f.HEX と f.LST を作る</td></tr>
+<tr><td>PLM80 f.PLM</td><td>PL/M-80 をコンパイル。実行ファイル f と f.LST（ソース・エラー・生成コード）を作る</td></tr>
 <tr><td>HEXOBJ a.HEX TO b</td><td>HEX を実行ファイル（OMF 形式）にする</td></tr>
 <tr><td>OBJHEX a TO b.HEX</td><td>実行ファイルを HEX にする</td></tr>
 <tr><td>DEBUG [f]</td><td>読み込んでモニタに入る。G で実行、G 0 で ISIS に戻る</td></tr>
 <tr><td>名前 [引数]</td><td>:F0: のその名前のプログラムを実行（:F1:名前 も可）。Ctrl+C で中断</td></tr>
 </table>
 <p>使えるシステムコール：0 OPEN、1 CLOSE、2 DELETE、3 READ、4 WRITE、5 SEEK、6 LOAD、7 RENAME、8 CONSOL、9 EXIT、10 ATTRIB、11 RESCAN、12 ERROR、13 WHOCON、14 SPATH。:CI: :CO: :LP: :BB: :HR: :HP: も開けます。機能番号やエラー番号は ISIS-II の資料の記憶に基づいており、実機と違う場合があります。</p>
+<h3>PL/M-80 コンパイラ（オリジナル実装）</h3>
+<p>PL/M-80 のソースを 8080 の機械語に変換します。Intel 社のコンパイラは含まず、ゼロから書いたものです。アセンブラタブで言語を「PL/M-80」にするか、ISIS-II で「PLM80 SIEVE.PLM」のように使います。:F0: に PHELLO.PLM、SIEVE.PLM、WC.PLM のサンプルがあります。プログラムは 3680H から置かれます。</p>
+<table>
+<tr><td>使える文</td><td>DECLARE、手続き（PROCEDURE、型付き、REENTRANT で再帰可、INTERRUPT n）、代入（複数代入・埋め込み代入 :=）、IF THEN ELSE、DO; / DO WHILE / 繰り返し DO（TO BY）/ DO CASE、CALL、RETURN、GO TO、HALT、ENABLE、DISABLE</td></tr>
+<tr><td>型と宣言</td><td>BYTE、ADDRESS、配列（(*) も可）、BASED、AT、DATA、INITIAL、LITERALLY、LABEL、.変数（番地）、.('文字列')</td></tr>
+<tr><td>組込み関数</td><td>LOW HIGH DOUBLE LENGTH LAST SIZE SHL SHR ROL ROR INPUT OUTPUT MEMORY STACKPTR DEC、CALL MOVE(n,from,to)、CALL TIME(n)</td></tr>
+<tr><td>外部手続き</td><td>EXTERNAL で宣言すると ISIS-II のシステムコール（OPEN CLOSE DELETE READ WRITE SEEK LOAD RENAME CONSOL EXIT ATTRIB RESCAN ERROR WHOCON SPATH、汎用の ISIS）と、モニタの CI CO RI PO LO CSTS MEMCK を呼べます</td></tr>
+<tr><td>未対応</td><td>STRUCTURE、モジュール分割と LINK/LOCATE、PLUS/MINUS のキャリー連鎖（ふつうの + - として扱う）、相互再帰</td></tr>
+</table>
 <h3>モニタのコマンド（プロンプト「.」のあとに打つ）</h3>
 <table>
 <tr><td>D 開始,終了</td><td>メモリを16進と文字で表示（終了を省くと128バイト）。キーを押すと中断</td></tr>
@@ -273,11 +284,12 @@ body.isis #crt{border-color:#26201a}
 </section>
 </div>
 </main>
-<script src="cpu.js?v=2"></script>
-<script src="asm.js?v=2"></script>
-<script src="monitor.js?v=2"></script>
-<script src="samples.js?v=2"></script>
-<script src="isis.js?v=2"></script>
-<script src="app.js?v=2"></script>
+<script src="cpu.js?v=3"></script>
+<script src="asm.js?v=3"></script>
+<script src="plm.js?v=3"></script>
+<script src="monitor.js?v=3"></script>
+<script src="samples.js?v=3"></script>
+<script src="isis.js?v=3"></script>
+<script src="app.js?v=3"></script>
 </body>
 </html>
