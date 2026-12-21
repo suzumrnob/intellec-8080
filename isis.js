@@ -20,8 +20,8 @@ function idbGet(k){return new Promise(res=>{try{const q=db.transaction('disks').
 function idbPut(k,v){try{db.transaction('disks','readwrite').objectStore('disks').put(v,k)}catch(e){}}
 function save(d){clearTimeout(saveT[d]);saveT[d]=setTimeout(()=>{if(db)idbPut(d,[...disks[d]].map(([n,f])=>({n,d:f.data,a:f.attr})))},300);renderDisk()}
 async function loadDisks(){let seeded=false;
-try{db=await idbOpen();for(let d=0;d<DRV.length;d++){const v=await idbGet(d);if(v)disks[d]=new Map(v.map(f=>[f.n,{data:new Uint8Array(f.d),attr:f.a||{}}]))}seeded=!!(await idbGet('seeded'))}catch(e){db=null}
-if(!seeded){seed();if(db)idbPut('seeded',1)}
+try{db=await idbOpen();for(let d=0;d<DRV.length;d++){const v=await idbGet(d);if(v)disks[d]=new Map(v.map(f=>[f.n,{data:new Uint8Array(f.d),attr:f.a||{}}]))}seeded=(await idbGet('seeded'))===2}catch(e){db=null}
+if(!seeded){seed();if(db)idbPut('seeded',2)}
 renderDisk()}
 // ===== ファイル名 =====
 const SPECIAL=['CI','CO','TI','TO','VI','VO','LP','BB','HP','HR'];
@@ -197,7 +197,7 @@ function printBytes(d){for(const b of d)term.put(b)}
 // アセンブラのエラー文をコンソール用の英語にする
 function enMsg(m){const t=[['不明な命令','UNKNOWN INSTRUCTION'],['オペランド数','WRONG NUMBER OF OPERANDS'],['未定義のシンボル','UNDEFINED SYMBOL'],['シンボルの二重定義','DUPLICATE SYMBOL'],['8ビット','VALUE OUT OF RANGE'],['レジスタ','BAD REGISTER'],['前方参照','FORWARD REFERENCE NOT ALLOWED'],['文字定数','BAD CHARACTER CONSTANT'],['数値','BAD NUMBER'],['括弧','MISSING PARENTHESIS'],['RST','RST MUST BE 0-7'],['EQU','EQU NEEDS A LABEL']];const h=t.find(x=>m.includes(x[0]));const tail=(/: ([\x20-\x7e]+)$/.exec(m)||[])[1];return(h?h[1]:'SYNTAX ERROR')+(tail?': '+tail:'')}
 const CMDS={
-HELP(){['DIR [n|:Fn:] [I]        LIST FILES','COPY a TO b             COPY FILE (b MAY BE :Fn:, :CO:, :LP:)','TYPE f                  SHOW TEXT FILE','DELETE f [f...]         DELETE FILES','RENAME a TO b           RENAME FILE','ATTRIB f [I1|S1|W1|F1|..0]  SHOW/SET ATTRIBUTES','FORMAT :Fn:             ERASE ALL FILES ON DRIVE','ASM f.ASM               ASSEMBLE -> f.HEX f.LST','HEXOBJ a.HEX TO b [START(addr)]  HEX -> LOADABLE OBJECT','OBJHEX a TO b.HEX       OBJECT -> HEX','DEBUG [f]               LOAD AND ENTER MONITOR (G 0 = BACK)','name [args]             RUN PROGRAM :F0:name OR :Fn:name','CTRL+C STOPS A RUNNING PROGRAM'].forEach(sayln)},
+HELP(){['DIR [n|:Fn:] [I]        LIST FILES','COPY a TO b             COPY FILE (b MAY BE :Fn:, :CO:, :LP:)','TYPE f                  SHOW TEXT FILE','DELETE f [f...]         DELETE FILES','RENAME a TO b           RENAME FILE','ATTRIB f [I1|S1|W1|F1|..0]  SHOW/SET ATTRIBUTES','FORMAT :Fn:             ERASE ALL FILES ON DRIVE','ASM f.ASM               ASSEMBLE -> f.HEX f.LST','PLM80 f.PLM             COMPILE PL/M-80 -> f (PROGRAM) f.LST','HEXOBJ a.HEX TO b [START(addr)]  HEX -> LOADABLE OBJECT','OBJHEX a TO b.HEX       OBJECT -> HEX','DEBUG [f]               LOAD AND ENTER MONITOR (G 0 = BACK)','name [args]             RUN PROGRAM :F0:name OR :Fn:name','CTRL+C STOPS A RUNNING PROGRAM'].forEach(sayln)},
 DIR(a){let d=0,inv=false;for(const t of a){if(/^[0-9]$/.test(t))d=+t;else if(/^:F[0-9]:$/.test(t))d=+t[2];else if(t==='I')inv=true;else throw emsg(4)}
 if(d>=DRV.length)throw emsg(5);
 sayln('DIRECTORY OF '+DRV[d].label+'  ('+DRV[d].en+')');sayln('NAME  .EXT    BLKS   LENGTH ATTR');
@@ -223,6 +223,17 @@ if(r.errors.length){r.errors.slice(0,8).forEach(e=>sayln('LINE '+e.line+': '+enM
 const lo=[...r.bytes.keys()];const entry=r.start!==null?r.start:(lo.length?Math.min(...lo):0);
 const e=putFile({dev:p.dev,key:p.name+'.HEX'},new TextEncoder().encode(env.toHex(r.bytes,entry).replace(/\n/g,'\r\n')));if(e)throw emsg(e);
 sayln('ASSEMBLY COMPLETE, NO ERRORS. '+r.bytes.size+' BYTES, START '+H(entry,4)+'H');sayln('WROTE '+DRV[p.dev].label+p.name+'.HEX AND .LST')},
+PLM80(a){if(!a[0])throw emsg(23);if(typeof PLM80==='undefined')throw'PL/M-80 COMPILER NOT LOADED';const p=needPath(a[0]);const f=getFile(p);if(!f)throw emsg(13)+' ('+fullName(p)+')';
+const base=p.name;if(!p.ext)throw'SOURCE FILE NEEDS AN EXTENSION, E.G. '+p.name+'.PLM';
+sayln('ISIS-II PL/M-80 COMPILER (ORIGINAL IMPLEMENTATION)');
+const srcTxt=txt(f);const c=PLM80.compile(srcTxt);let r=null;
+let lst='PL/M-80 COMPILER (ORIGINAL IMPLEMENTATION)   SOURCE: '+fullName(p)+'\n\n'+srcTxt.split(/\r?\n/).map((l,i)=>String(i+1).padStart(5)+'  '+l).join('\n')+'\n\n'+c.errors.length+' PROGRAM ERROR(S)\n'+c.errors.map(e=>'LINE '+e.line+': '+e.msg).join('\n')+'\n';
+if(!c.errors.length){r=Asm8080.assemble(c.asm);lst+='\n----- GENERATED 8080 CODE -----\n'+Asm8080.listingText(r)+'\n';if(r.errors.length)lst+=r.errors.map(e=>'INTERNAL ASM ERROR LINE '+e.line+': '+enMsg(e.msg)).join('\n')+'\n'}
+putFile({dev:p.dev,key:base+'.LST'},new TextEncoder().encode(lst.replace(/\r?\n/g,'\r\n')));
+if(c.errors.length){c.errors.slice(0,10).forEach(e=>sayln('*** LINE '+e.line+': '+e.msg));sayln('COMPILATION COMPLETE, '+c.errors.length+' PROGRAM ERROR(S) (SEE '+DRV[p.dev].label+base+'.LST)');return}
+if(r.errors.length)throw'INTERNAL ERROR IN CODE GENERATION (SEE '+DRV[p.dev].label+base+'.LST)';
+const lo=[...r.bytes.keys()];const top=Math.max(...lo);const e=putFile({dev:p.dev,key:base},makeObj(r.bytes,r.start,base));if(e)throw emsg(e);
+sayln('COMPILATION COMPLETE, NO ERRORS. CODE '+H(Math.min(...lo),4)+'H-'+H(top,4)+'H ('+r.bytes.size+' BYTES)');sayln('WROTE '+DRV[p.dev].label+base+' AND '+base+'.LST.  TYPE '+base+' TO RUN')},
 HEXOBJ(a){const i=a.indexOf('TO');if(i!==1)throw'USAGE: HEXOBJ a.HEX TO b [START(addr)]';const s=needPath(a[0]),d=needPath(a[2]);const f=getFile(s);if(!f)throw emsg(13);
 const h=parseHex(new TextDecoder('latin1').decode(f.data));if(!h)throw emsg(16);let entry=h.entry;const sm=/^START\(([0-9A-F]+)H?\)$/.exec(a[3]||'');if(sm)entry=parseInt(sm[1],16);
 if(entry===null)entry=Math.min(...h.bytes.keys());const e=putFile(d,makeObj(h.bytes,entry,d.name));if(e)throw emsg(e);sayln('WROTE '+fullName(d)+', START '+H(entry,4)+'H')},
@@ -262,7 +273,8 @@ const r=putFile(p,new TextEncoder().encode($('src').value.replace(/\r?\n/g,'\r\n
 // ===== サンプルを :F0: に入れる =====
 function seed(){const put=(k,data,attr)=>{const p={dev:0,key:k};disks[0].delete(k);putFile(p,data,attr)};
 for(const[k,s]of Object.entries(ISIS_FILES)){const enc=new TextEncoder().encode(s.replace(/\r?\n/g,'\r\n'));put(k,enc);
-if(k.endsWith('.ASM')){const r=Asm8080.assemble(s);if(!r.errors.length){const nm=k.slice(0,-4);put(nm,makeObj(r.bytes,r.start,nm))}}}
+if(k.endsWith('.ASM')){const r=Asm8080.assemble(s);if(!r.errors.length){const nm=k.slice(0,-4);put(nm,makeObj(r.bytes,r.start,nm))}}
+if(k.endsWith('.PLM')&&typeof PLM80!=='undefined'){const c=PLM80.compile(s);if(!c.errors.length){const r=Asm8080.assemble(c.asm);if(!r.errors.length){const nm=k.slice(0,-4);put(nm,makeObj(r.bytes,r.start,nm))}}}}
 save(0)}
 bindUI();loadDisks();
 return{boot,syscall,cliTick,exitProg,abort,get state(){return state},set state(v){state=v},runAt(entry){startProg(entry,'\r\n',0)},checkAbort(){const i=kbd.indexOf(3);if(state==='prog'&&i>=0){kbd.splice(i,1);say('^C');abort()}},pollLine,parsePath,disks,makeObj,parseObj}}
@@ -281,6 +293,15 @@ TRY:
 -HELLO2
 -DEBUG HELLO            (MONITOR: G TO RUN, G 0 TO RETURN)
 -HELP
+
+PL/M-80:
+-PLM80 PHELLO.PLM       (MAKES PROGRAM PHELLO AND PHELLO.LST)
+-PHELLO
+-PLM80 SIEVE.PLM
+-SIEVE
+-PLM80 WC.PLM
+-WC README.TXT
+-TYPE PHELLO.LST        (SOURCE, ERRORS AND GENERATED 8080 CODE)
 `,
 "HELLO.ASM":`; HELLO: PRINT A MESSAGE WITH AN ISIS-II SYSTEM CALL
 ; CALL 0040H WITH C=FUNCTION NUMBER, DE=PARAMETER BLOCK
@@ -392,4 +413,198 @@ BUF:\tDS\t128
 \tDS\t64
 STACK:
 \tEND\tSTART
+`,
+"PHELLO.PLM":`/* PHELLO: FIRST PL/M-80 PROGRAM.
+COMPILE:  PLM80 PHELLO.PLM
+RUN:      PHELLO                                    */
+PHELLO: DO;
+DECLARE CR LITERALLY '0DH', LF LITERALLY '0AH';
+
+/* ISIS-II SYSTEM CALLS (SAME NAMES AS SYSTEM.LIB) */
+WRITE: PROCEDURE (AFT, BUF, CNT, STATUS) EXTERNAL;
+\tDECLARE (AFT, BUF, CNT, STATUS) ADDRESS;
+END WRITE;
+EXIT: PROCEDURE EXTERNAL;
+END EXIT;
+
+DECLARE STATUS ADDRESS;
+DECLARE MSG(*) BYTE DATA ('HELLO FROM PL/M-80!', CR, LF);
+DECLARE I BYTE;
+
+CALL WRITE(0, .MSG, LENGTH(MSG), .STATUS);
+DO I = 1 TO 5;
+\tCALL WRITE(0, .('* '), 2, .STATUS);
+END;
+CALL WRITE(0, .(CR, LF), 2, .STATUS);
+CALL EXIT;
+END PHELLO;
+`,
+"SIEVE.PLM":`/* SIEVE: PRIME NUMBERS BELOW 2000 (SIEVE OF ERATOSTHENES)
+COMPILE:  PLM80 SIEVE.PLM
+RUN:      SIEVE                                      */
+SIEVE: DO;
+DECLARE CR LITERALLY '0DH', LF LITERALLY '0AH';
+DECLARE TRUE LITERALLY '0FFH', FALSE LITERALLY '0';
+DECLARE MAX LITERALLY '2000';
+
+WRITE: PROCEDURE (AFT, BUF, CNT, STATUS) EXTERNAL;
+\tDECLARE (AFT, BUF, CNT, STATUS) ADDRESS;
+END WRITE;
+EXIT: PROCEDURE EXTERNAL;
+END EXIT;
+
+DECLARE STATUS ADDRESS;
+DECLARE FLAGS(MAX) BYTE;
+DECLARE (I, J, COUNT) ADDRESS;
+DECLARE COL BYTE;
+
+PUTS: PROCEDURE (PTR, LEN);
+\tDECLARE (PTR, LEN) ADDRESS;
+\tCALL WRITE(0, PTR, LEN, .STATUS);
+END PUTS;
+
+/* PRINT A NUMBER RIGHT-ALIGNED IN 6 COLUMNS */
+PRINT$NUM: PROCEDURE (N);
+\tDECLARE N ADDRESS, BUF(6) BYTE, K BYTE;
+\tDO K = 0 TO 5;
+\t\tBUF(K) = ' ';
+\tEND;
+\tK = 5;
+\tDO WHILE 1;
+\t\tBUF(K) = N MOD 10 + '0';
+\t\tN = N / 10;
+\t\tIF N = 0 THEN GO TO DONE;
+\t\tK = K - 1;
+\tEND;
+DONE:
+\tCALL PUTS(.BUF, 6);
+END PRINT$NUM;
+
+DO I = 0 TO MAX - 1;
+\tFLAGS(I) = TRUE;
+END;
+COUNT = 0;
+COL = 0;
+DO I = 2 TO MAX - 1;
+\tIF FLAGS(I) THEN
+\tDO;
+\t\tCOUNT = COUNT + 1;
+\t\tCALL PRINT$NUM(I);
+\t\tIF (COL := COL + 1) = 12 THEN
+\t\tDO;
+\t\t\tCALL PUTS(.(CR, LF), 2);
+\t\t\tCOL = 0;
+\t\tEND;
+\t\tDO J = I * 2 TO MAX - 1 BY I;
+\t\t\tFLAGS(J) = FALSE;
+\t\tEND;
+\tEND;
+END;
+CALL PUTS(.(CR, LF, 'PRIMES FOUND:'), 15);
+CALL PRINT$NUM(COUNT);
+CALL PUTS(.(CR, LF), 2);
+CALL EXIT;
+END SIEVE;
+`,
+"WC.PLM":`/* WC: COUNT LINES, WORDS AND CHARACTERS OF A FILE
+COMPILE:  PLM80 WC.PLM
+RUN:      WC README.TXT                              */
+WC: DO;
+DECLARE CR LITERALLY '0DH', LF LITERALLY '0AH';
+
+OPEN: PROCEDURE (AFT$P, NAME$P, ACCESS, ECHO, STATUS) EXTERNAL;
+\tDECLARE (AFT$P, NAME$P, ACCESS, ECHO, STATUS) ADDRESS;
+END OPEN;
+READ: PROCEDURE (AFT, BUF, CNT, ACTUAL, STATUS) EXTERNAL;
+\tDECLARE (AFT, BUF, CNT, ACTUAL, STATUS) ADDRESS;
+END READ;
+WRITE: PROCEDURE (AFT, BUF, CNT, STATUS) EXTERNAL;
+\tDECLARE (AFT, BUF, CNT, STATUS) ADDRESS;
+END WRITE;
+CLOSE: PROCEDURE (AFT, STATUS) EXTERNAL;
+\tDECLARE (AFT, STATUS) ADDRESS;
+END CLOSE;
+ERROR: PROCEDURE (ERRNUM, STATUS) EXTERNAL;
+\tDECLARE (ERRNUM, STATUS) ADDRESS;
+END ERROR;
+EXIT: PROCEDURE EXTERNAL;
+END EXIT;
+
+DECLARE (AFT, STATUS, ACTUAL, I) ADDRESS;
+DECLARE (LINES, WORDS, CHARS) ADDRESS;
+DECLARE TAIL(82) BYTE, BUF(128) BYTE;
+DECLARE (C, IN$WORD) BYTE;
+
+PUTS: PROCEDURE (PTR, LEN);
+\tDECLARE (PTR, LEN) ADDRESS;
+\tCALL WRITE(0, PTR, LEN, .STATUS);
+END PUTS;
+
+PRINT$NUM: PROCEDURE (N);
+\tDECLARE N ADDRESS, BUF(5) BYTE, K BYTE;
+\tK = 5;
+\tDO WHILE K > 0;
+\t\tK = K - 1;
+\t\tBUF(K) = N MOD 10 + '0';
+\t\tN = N / 10;
+\tEND;
+\tK = 0;
+\tDO WHILE K < 4 AND BUF(K) = '0';
+\t\tK = K + 1;
+\tEND;
+\tCALL PUTS(.BUF(K), 5 - K);
+END PRINT$NUM;
+
+CHECK: PROCEDURE;
+\tIF STATUS <> 0 THEN
+\tDO;
+\t\tCALL ERROR(STATUS, .STATUS);
+\t\tCALL EXIT;
+\tEND;
+END CHECK;
+
+/* THE COMMAND TAIL (TEXT AFTER "WC") IS READ FROM :CI: */
+CALL READ(1, .TAIL, 80, .ACTUAL, .STATUS);
+I = 0;
+DO WHILE TAIL(I) = ' ' AND I < ACTUAL;
+\tI = I + 1;
+END;
+IF TAIL(I) = CR THEN
+DO;
+\tCALL PUTS(.('USAGE: WC filename', CR, LF), 20);
+\tCALL EXIT;
+END;
+CALL OPEN(.AFT, .TAIL(I), 1, 0, .STATUS);
+CALL CHECK;
+
+LINES, WORDS, CHARS = 0;
+IN$WORD = 0;
+DO WHILE 1;
+\tCALL READ(AFT, .BUF, LENGTH(BUF), .ACTUAL, .STATUS);
+\tCALL CHECK;
+\tIF ACTUAL = 0 THEN GO TO FINISHED;
+\tDO I = 0 TO ACTUAL - 1;
+\t\tC = BUF(I);
+\t\tCHARS = CHARS + 1;
+\t\tIF C = LF THEN LINES = LINES + 1;
+\t\tIF C = ' ' OR C = CR OR C = LF OR C = 09H THEN
+\t\t\tIN$WORD = 0;
+\t\tELSE IF NOT IN$WORD THEN
+\t\tDO;
+\t\t\tIN$WORD = 0FFH;
+\t\t\tWORDS = WORDS + 1;
+\t\tEND;
+\tEND;
+END;
+FINISHED:
+CALL CLOSE(AFT, .STATUS);
+CALL PUTS(.('LINES: '), 7);
+CALL PRINT$NUM(LINES);
+CALL PUTS(.('  WORDS: '), 9);
+CALL PRINT$NUM(WORDS);
+CALL PUTS(.('  CHARS: '), 9);
+CALL PRINT$NUM(CHARS);
+CALL PUTS(.(CR, LF), 2);
+CALL EXIT;
+END WC;
 `};
