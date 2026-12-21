@@ -74,7 +74,15 @@ if(isCall||isRst){tempBp=(cpu.pc+(isCall?3:1))&0xffff;cpu.step();if(cpu.pc===tem
 function reset(){running=false;cpu.reset();kbd.length=0;
 if(mode==='isis'){isis.boot();refresh(true);start();return}
 cpu.pc=0xf800;term.put(13);term.put(10);if(mode==='cpm'){sendKeys('B\r');setStatus('CP/M 2.2 を C: から起動します（モニタの B コマンド）');}else setStatus('リセット');refresh(true);start()}
-function setMode(m){mode=m;$('mode').value=m;document.body.classList.toggle('isis',m==='isis');if(m!=='isis'){isis.state='off';term.clear()}reset();crt.focus()}
+function setMode(m){mode=m;$('mode').value=m;document.body.classList.toggle('isis',m==='isis');if(m!=='isis'){isis.state='off';term.clear()}dsTarget();reset();crt.focus()}
+// ===== CP/M モード：コンパイル結果を CP/M ディスクの .COM にし、0100H から実行する =====
+function dsTarget(){const n=$('dsname'),b=$('dssave');if(!n||!b)return;const c=mode==='cpm';b.textContent=c?'CP/M ディスクに保存':'ISIS ディスクに保存';n.value=(c?'C:':':F0:')+n.value.replace(/^(:F\d:|[A-P]:)/i,'')}
+function cpmActive(){return typeof CPM!=='undefined'&&mem[0]===0xC3&&mem[5]===0xC3&&(mem[6]|mem[7]<<8)>=0x8000}
+function cpmName(ext){const m=/^(?:([A-P]):)?([A-Z0-9$_-]{1,8})(\.[A-Z0-9]{0,3})?$/.exec($('dsname').value.trim().toUpperCase());if(!m)return null;return{d:m[1]?m[1].charCodeAt(0)-65:2,dl:(m[1]||'C')+':',n:m[2],e:(m[3]||'').slice(1),ext}}
+function cpmWarm(){if(!cpmActive())return;kbd.length=0;cpu.halt=false;cpu.pc=0;term.put(13);term.put(10);start()}
+function cpmDone(r,run){const msg=$('asmmsg');let lo=0x10000,hi=-1;for(const a of r.bytes.keys()){lo=Math.min(lo,a);hi=Math.max(hi,a)}if(lo<0x100||hi>=0xC000){msg.textContent+=' ※ CP/M のプログラムは 0100H～BFFFH に置いてください（アセンブラなら ORG 100H）。CP/M ディスクには保存していません。';return}const f=cpmName();if(!f||f.d>=CPM.DRV.length){msg.textContent+=' ※ 下の保存欄のファイル名が正しくありません（例 C:PROG.PLM）。';return}const bin=new Uint8Array(((hi-0x100+128)>>7)<<7);for(const[a,b]of r.bytes)bin[a-0x100]=b;const e=CPM.writeFile(f.d,0,f.n+'.COM',bin);CPM.refresh();if(e){msg.textContent+=' ※ '+f.dl+f.n+'.COM を書けませんでした：'+e;return}msg.textContent=`${r.plm?'コンパイル成功。':''}CP/M の ${f.dl}${f.n}.COM（0100H～${H(hi,4)}H、${bin.length} バイト）に保存しました。`;if(!cpmActive()){msg.textContent+=run?' CP/M がまだ起動していないので実行できません。「リセット」で起動してから、もう一度押してください。':' CP/M で「'+f.n+'」と打つと実行します。';return}if(!run){msg.textContent+=' ディスクの内容が変わったので CP/M をウォームブートしました。「'+f.n+'」と打つと実行します。';cpmWarm();return}msg.textContent+=' CP/M のプログラムとして実行します。';kbd.length=0;const cd=mem[4]&15,us=mem[4]>>4;mem[0x80]=0;mem[0x81]=0;for(const b of[0x5C,0x6C]){mem[b]=0;for(let i=1;i<12;i++)mem[b+i]=32;for(let i=12;i<16;i++)mem[b+i]=0}mem[0x7C]=0;const t=[0x0E,0x0D,0xCD,5,0,0x0E,0x20,0x1E,us,0xCD,5,0,0x0E,0x0E,0x1E,cd,0xCD,5,0,0xC3,r.entry&255,r.entry>>8];t.forEach((b,i)=>mem[0xBFE0+i]=b);mem[0xBFDE]=0;mem[0xBFDF]=0;cpu.halt=false;cpu.sp=0xBFDE;cpu.pc=0xBFE0;term.put(13);term.put(10);start();crt.focus()}
+$('dssave').addEventListener('click',e=>{if(mode!=='cpm')return;e.stopImmediatePropagation();const m=$('dsmsg'),f=cpmName();if(!f||!f.e||f.d>=CPM.DRV.length){m.textContent='ファイル名が正しくありません（例 C:PROG.PLM、名前8文字・拡張子3文字まで）';return}const t=src.value.replace(/\r?\n/g,'\r\n');const u=new Uint8Array(((t.length+1+127)>>7)<<7).fill(0x1A);for(let i=0;i<t.length;i++)u[i]=t.charCodeAt(i)&127;const er=CPM.writeFile(f.d,0,f.n+'.'+f.e,u);CPM.refresh();m.textContent=er?'保存できませんでした：'+er:`CP/M の ${f.dl}${f.n}.${f.e} に保存しました（${u.length} バイト）。`+(cpmActive()?'CP/M をウォームブートしました。':'');if(!er)cpmWarm()},true);
+dsTarget();
 function updButtons(){$('run').disabled=running;$('stop').disabled=!running;$('step').disabled=running;$('over').disabled=running;
 document.querySelectorAll('.reg input').forEach(e=>e.readOnly=running);$('led-run').classList.toggle('on',running)}
 // ===== 表示 =====
@@ -164,7 +172,7 @@ src.addEventListener('keydown',e=>{if(e.key==='Tab'){e.preventDefault();const s=
 let lastAsm=null;
 setLang(lang,true);
 function doAsm(){const err=$('asmerr');let plm=null;
-if(lang==='plm'){plm=PLM80.compile(src.value);
+if(lang==='plm'){plm=PLM80.compile(src.value,mode==='cpm'?{org:0x100,cpm:true}:{});
 if(plm.errors.length){lastAsm=null;err.innerHTML=plm.errors.map(e=>`<li data-l="${e.line}">${e.line} 行目: ${e.msg.replace(/</g,'&lt;')}</li>`).join('');err.hidden=false;$('asmmsg').textContent=`コンパイルエラー ${plm.errors.length} 件。メモリには書き込んでいません。`;$('lst').textContent='';return null}}
 const r=Asm8080.assemble(plm?plm.asm:src.value);lastAsm=r;r.plm=plm;
 if(plm&&r.errors.length){err.innerHTML=r.errors.map(e=>`<li>コード生成の内部エラー (生成コード ${e.line} 行目): ${e.msg.replace(/</g,'&lt;')}</li>`).join('');err.hidden=false;$('asmmsg').textContent='';$('lst').textContent=Asm8080.listingText(r);return null}
@@ -175,8 +183,8 @@ const entry=r.start!==null?r.start:(r.bytes.size?lo:0);r.entry=entry;
 $('asmmsg').textContent=r.bytes.size?`${r.bytes.size} バイトを ${H(lo,4)}H～${H(hi,4)}H に書き込みました。実行開始は ${H(entry,4)}H。モニタで「G ${H(entry,4)}」と打つと実行します。`+(rom?` (ROM 領域の ${rom} バイトは書き込み禁止のため無視)`:''):'出力するコードがありません。';
 if(plm){$('asmmsg').textContent='コンパイル成功。'+$('asmmsg').textContent+(plm.usesIsis&&mode!=='isis'?' ※ ISIS-II のシステムコールを使っているので、上の「モード」を ISIS-II にしてから実行してください。':'')}
 $('lst').textContent=(plm?'; ----- PL/M-80 から生成した 8080 コード -----\n':'')+Asm8080.listingText(r);refresh(true);return r}
-$('asm').addEventListener('click',doAsm);
-$('asmrun').addEventListener('click',()=>{const r=doAsm();if(!r||!r.bytes.size)return;
+$('asm').addEventListener('click',()=>{const r=doAsm();if(r&&mode==='cpm')cpmDone(r,false)});
+$('asmrun').addEventListener('click',()=>{const r=doAsm();if(!r||!r.bytes.size)return;if(mode==='cpm'){cpmDone(r,true);return}
 if(r.plm&&r.plm.usesIsis&&mode!=='isis')return;
 if(mode==='isis'){if(isis.state!=='cli'){$('asmmsg').textContent+=' （ISIS-II でプログラム実行中のため、終わってからもう一度押してください）';return}term.put(13);term.put(10);isis.runAt(r.entry);start();crt.focus();return}
 sendKeys('G '+H(r.entry,4)+'\r');start();crt.focus()});
