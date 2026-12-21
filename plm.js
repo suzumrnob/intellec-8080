@@ -74,7 +74,7 @@ if(t.t==='num'){next();return num(t.v)}
 if(t.t==='str'){next();if(t.v.length===1)return{k:'num',v:t.v.charCodeAt(0)&255,type:'BYTE'};if(t.v.length===2)return{k:'num',v:(t.v.charCodeAt(0)&255)<<8|(t.v.charCodeAt(1)&255),type:'ADDRESS'};err('STRING TOO LONG FOR EXPRESSION');return num(0)}
 if(is('(')){next();const e=parseExpr();if(accept(':=')){const v=parseExpr();expect(')');if(!isTarget(e)){err('ILLEGAL ASSIGNMENT TARGET');return v}return{k:'asg',t:e,e:v,type:e.type}}expect(')');return e}
 if(is('.')){next();if(is('(')){next();const items=parseInitList();expect(')');const l=nl('C');data.push(...emitInit(l,'BYTE',items));return{k:'lab',l,type:'ADDRESS'}}
-const n=ident();const s=lookup(n);if(!s){err('UNDECLARED IDENTIFIER: '+n);return num(0)}
+const n=ident();const s=lookup(n);if(!s&&n==='MEMORY')return{k:'lab',l:'??MEMORY',type:'ADDRESS'};if(!s){err('UNDECLARED IDENTIFIER: '+n);return num(0)}
 if(s.kind==='proc'){if(s.external){err('CAN NOT TAKE ADDRESS OF EXTERNAL '+n);return num(0)}return{k:'lab',l:s.label,type:'ADDRESS'}}
 if(s.kind==='label'){return{k:'lab',l:s.label,type:'ADDRESS'}}
 if(s.kind!=='var'){err('ILLEGAL . OPERAND: '+n);return num(0)}
@@ -163,7 +163,7 @@ if(s.external){const x=s.external;if(x.isis!==undefined)usesIsis=true;
 if(x.isis===true){g(args[0]||num(0));E('PUSH H');g(args[1]||num(0));E('XCHG','POP B','CALL 0040H');return}
 if(x.isis!==undefined){rt.add('PB');args.forEach((a,i)=>{g(a);E('SHLD ??PB+'+(i*2))});E('MVI C,'+x.isis,'LXI D,??PB','CALL 0040H');return}
 if(x.mon){if(args[0]){g(args[0]);E('MOV C,L')}E('CALL '+hx(x.mon));if(x.ret==='BYTE')E('MOV L,A','MVI H,0');else if(x.ret==='ADDRESS')E('MOV H,B','MOV L,A');return}}
-if(s.reentrant&&procStack.includes(s)){
+if(s.reentrant){
 const sv=[];for(const[l,n]of s.locals){for(let i=0;i+1<n;i+=2)sv.push(['W',l+(i?'+'+i:'')]);if(n&1)sv.push(['B',l+'+'+(n-1)])}
 for(const[k,a]of sv)E(k==='W'?'LHLD '+a:'LDA '+a,k==='W'?'PUSH H':'PUSH PSW');
 args.forEach(a=>{g(a);E('PUSH H')});
