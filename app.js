@@ -15,9 +15,10 @@ case 0xf7:{if(kbd.length){idle=0;return 3}idle++;return 1}
 case 0xf8:return reader.length?reader.shift():0;
 case 0xf9:return reader.length?3:1;
 case 0xfb:case 0xfd:return 1;
-default:return 0xff}},
-out:(p,v)=>{if(p===0xf6)term.put(v);else if(p===0xfa){punch+=String.fromCharCode(v&127);dirty.punch=true}else if(p===0xfc){printer+=String.fromCharCode(v&127);dirty.prn=true}}};
+default:return(p>=0xe0&&p<=0xe7&&typeof CPM!=='undefined')?CPM.inp(p):0xff}},
+out:(p,v)=>{if(p>=0xe0&&p<=0xe7&&typeof CPM!=='undefined')CPM.out(p,v);else if(p===0xf6)term.put(v);else if(p===0xfa){punch+=String.fromCharCode(v&127);dirty.punch=true}else if(p===0xfc){printer+=String.fromCharCode(v&127);dirty.prn=true}}};
 const cpu=new I8080(bus);
+if(typeof CPM!=='undefined')CPM.attach(mem,bus.wr);
 const dirty={punch:false,prn:false};
 let monSym=null;
 function loadMonitor(){const r=Asm8080.assemble(MONITOR_SRC);if(r.errors.length){console.error(r.errors);return}
