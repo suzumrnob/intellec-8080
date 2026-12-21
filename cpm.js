@@ -582,11 +582,13 @@ function writeRec(d,trk,sec,data){const D=DRV[d];const t=trackOf(D.img,D.off+trk
 const R={drv:0,trk:0,sec:0,dma:0x80,st:0};
 function out(p,v){switch(p){
 case 0xE0:R.drv=v;break;case 0xE1:R.trk=(R.trk&0xff00)|v;break;case 0xE2:R.trk=(R.trk&0xff)|(v<<8);break;
-case 0xE3:R.sec=v;break;case 0xE5:R.dma=(R.dma&0xff00)|v;break;case 0xE6:R.dma=(R.dma&0xff)|(v<<8);break;
+case 0xE3:R.sec=v;break;case 0xE4:if(v===1&&mem)plm80();break;case 0xE5:R.dma=(R.dma&0xff00)|v;break;case 0xE6:R.dma=(R.dma&0xff)|(v<<8);break;
 case 0xE7:{const D=DRV[R.drv];if(!D||R.trk>=D.tracks||R.sec>=RPT||!mem){R.st=1;break}
 if(v===1){const b=readRec(R.drv,R.trk,R.sec);for(let i=0;i<REC;i++)wr((R.dma+i)&0xffff,b[i]);R.st=0}
 else if(v===2){const b=new Uint8Array(REC);for(let i=0;i<REC;i++)b[i]=mem[(R.dma+i)&0xffff];writeRec(R.drv,R.trk,R.sec,b);R.st=0}
 else R.st=1;break}}}
+// ===== PLM80.COM: 0100H の小さなプログラムが OUT 0E4H で呼ぶ、エミュレータ内蔵の PL/M-80 コンパイラ =====
+function plm80(){const M=s=>{const b=(s.replace(/\$/g,'S').replace(/\r?\n/g,'\r\n')+'\r\n$').slice(-0x800);for(let i=0;i<b.length;i++)mem[0x400+i]=b.charCodeAt(i)&127};try{if(typeof PLM80==='undefined'||typeof Asm8080==='undefined')return M('PL/M-80 COMPILER IS NOT LOADED');const cd=mem[4]&15,user=mem[4]>>4,d=mem[0x5C]?mem[0x5C]-1:cd;const f=(a,b)=>String.fromCharCode(...mem.subarray(a,b)).replace(/ +$/,'');const nm=f(0x5D,0x65),ex=f(0x65,0x68)||'PLM';if(!nm)return M('USAGE: PLM80 [D:]FILE[.PLM]   (FILE.PLM -> FILE.COM, LOADED AT 0100H)');if(d>=DRV.length)return M('NO DRIVE '+String.fromCharCode(65+d)+':');const dn=String.fromCharCode(65+d)+':';const data=readFile(d,user,nm+'.'+ex);if(!data)return M('NO FILE '+dn+nm+'.'+ex);let src='';for(const b of data){if(b===0x1A)break;src+=String.fromCharCode(b&127)}const r=PLM80.compile(src,{org:0x100,cpm:true});if(r.errors.length)return M(r.errors.slice(0,20).map(e=>'LINE '+e.line+': '+e.msg).join('\n')+'\n'+r.errors.length+' ERROR(S), NO .COM FILE WRITTEN');const a=Asm8080.assemble(r.asm);if(a.errors.length)return M('ASSEMBLY ERROR: '+JSON.stringify(a.errors.slice(0,3)));let hi=0x100;for(const k of a.bytes.keys())if(k>hi)hi=k;const top=(mem[6]|mem[7]<<8)-16;if(hi>=top)return M('PROGRAM TOO LARGE (ENDS AT '+hi.toString(16).toUpperCase()+'H)');const bin=new Uint8Array(((hi-0x100+128)>>7)<<7);for(const[k,v]of a.bytes)if(k>=0x100)bin[k-0x100]=v;const e=writeFile(d,user,nm+'.COM',bin);if(e)return M('CAN NOT WRITE '+nm+'.COM: '+e);M('PL/M-80 COMPILER (INTELLEC-8080 EMULATOR)\n'+src.split('\n').length+' LINES, NO ERRORS\n'+dn+nm+'.COM  0100H-'+hi.toString(16).toUpperCase().padStart(4,'0')+'H  '+bin.length+' BYTES')}catch(x){M('COMPILER ERROR: '+x.message)}}
 function inp(p){switch(p){case 0xE0:return R.drv;case 0xE3:return R.sec;case 0xE7:return R.st;default:return 0xff}}
 // ===== CP/M ファイルシステム =====
 function blkRec(D,b,i){const r=b*D.rpb+i;return[D.sys+Math.floor(r/RPT),r%RPT]}
@@ -638,7 +640,7 @@ async function seedFiles(newOnly){const ar=await getArchive();for(const[n,data]o
 for(const[n,s]of Object.entries(CPM_SRC))writeFile(2,0,n,txt(s));writeFile(2,0,'MON.COM',new Uint8Array([0xC3,0x00,0xF8]))}
 // ===== 起動時 =====
 async function init(){try{db=await idbOpen();for(const[k,v]of await idbAll())tracks.set(k,new Uint8Array(v))}catch(e){db=null}
-try{await writeSystem();const sv=await metaGet('seeded');if(sv!==2){await seedFiles(sv===1);metaPut('seeded',2)}}catch(e){console.error(e);msg('CP/M のシステムを用意できませんでした: '+e.message)}
+try{await writeSystem();const sv=await metaGet('seeded');if(sv!==3){await seedFiles(typeof sv==='number');metaPut('seeded',3)}}catch(e){console.error(e);msg('CP/M のシステムを用意できませんでした: '+e.message)}
 refresh()}
 // ===== 画面 =====
 const $=i=>typeof document!=='undefined'?document.getElementById(i):null;
