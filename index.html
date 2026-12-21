@@ -102,7 +102,7 @@ body.isis #crt{border-color:#26201a}
 </style>
 <section>
 <div class="tabs" role="tablist">
-<button class="on" data-p="p-asm">アセンブラ / PL/M</button>
+<button class="on" data-p="p-asm">アセンブラ / PL/M / BASIC / C</button>
 <button data-p="p-disk">ディスク</button>
 <button data-p="p-cpm">CP/M</button>
 <button data-p="p-tape">紙テープ</button>
@@ -112,7 +112,7 @@ body.isis #crt{border-color:#26201a}
 </div>
 <div class="pane" id="p-asm">
 <div class="bar" style="margin-bottom:8px">
-<select id="lang" aria-label="言語"><option value="asm">アセンブラ</option><option value="plm">PL/M-80</option></select>
+<select id="lang" aria-label="言語"><option value="asm">アセンブラ</option><option value="plm">PL/M-80</option><option value="basic">BASIC</option><option value="c">C (BDS C)</option></select>
 <select id="sample" aria-label="サンプル"></select>
 <button id="asm">アセンブル</button>
 <button id="asmrun" class="pri">アセンブルして実行</button>
@@ -215,7 +215,7 @@ body.isis #crt{border-color:#26201a}
 <tr><td>サンプル</td><td>GUESS（数当て）、PRIMES（素数）、KUKU（九九）、HANOI（ハノイの塔）、LUNAR（月着陸）、STRING（文字列）、TREK（ミニ・スタートレック）。速度を「最高速」にすると快適です</td></tr>
 </table>
 <h3>CP/M 2.2（モニタの B コマンドで起動）</h3>
-<p>モニタで「B」と打つと、C: のシステムトラックから CCP・BDOS（Digital Research の原本）と BIOS（オリジナル）を C000H〜D84BH に読み込んで起動します。端末・プリンタ・紙テープはモニタの CI/CO/LO/PO/RI を通して使います。C: には ASM DDT DUMP ED LOAD PIP STAT SUBMIT XSUB、例の HELLO.ASM、BIOS のソースが入っています。「ASM HELLO」「LOAD HELLO」「HELLO」と打つと、アセンブルから実行まで試せます。BASIC インタープリター（BASIC.COM。ISIS 版の PL/M-80 ソース BASIC.PLM を CP/M 用に移植したもの）も入っていて、「BASIC」で起動、「BASIC KUKU」で KUKU.BAS を読み込んで実行します。SAVE "A:PROG" のようにドライブも指定でき、BYE で CP/M に戻ります。PL/M-80 コンパイラも使えます。「PLM80 PHELLO」で PHELLO.PLM から PHELLO.COM（0100H 番地から動く CP/M のプログラム）ができます。BDOS は MON1・MON2・MON3 という EXTERNAL 手続きで呼びます（例：PHELLO.PLM・WCOUNT.PLM、BASIC のソース BASIC.PLM）。上の「モード」で「CP/M 2.2」を選ぶと、モニタを経由して自動で起動します。C コンパイラ BDS C 1.60（Leor Zolman 作、パブリックドメイン）も C: に入っています。「CC HELLO」でコンパイル、「CLINK HELLO」でリンクして HELLO.COM ができます（説明は C:BDSC.TXT）。ディスクの出し入れは「CP/M」タブで行います。</p>
+<p>モニタで「B」と打つと、C: のシステムトラックから CCP・BDOS（Digital Research の原本）と BIOS（オリジナル）を C000H〜D84BH に読み込んで起動します。端末・プリンタ・紙テープはモニタの CI/CO/LO/PO/RI を通して使います。C: には ASM DDT DUMP ED LOAD PIP STAT SUBMIT XSUB、例の HELLO.ASM、BIOS のソースが入っています。「ASM HELLO」「LOAD HELLO」「HELLO」と打つと、アセンブルから実行まで試せます。BASIC インタープリター（BASIC.COM。ISIS 版の PL/M-80 ソース BASIC.PLM を CP/M 用に移植したもの）も入っていて、「BASIC」で起動、「BASIC KUKU」で KUKU.BAS を読み込んで実行します。SAVE "A:PROG" のようにドライブも指定でき、BYE で CP/M に戻ります。PL/M-80 コンパイラも使えます。「PLM80 PHELLO」で PHELLO.PLM から PHELLO.COM（0100H 番地から動く CP/M のプログラム）ができます。BDOS は MON1・MON2・MON3 という EXTERNAL 手続きで呼びます（例：PHELLO.PLM・WCOUNT.PLM、BASIC のソース BASIC.PLM）。上の「モード」で「CP/M 2.2」を選ぶと、モニタを経由して自動で起動します。C コンパイラ BDS C 1.60（Leor Zolman 作、パブリックドメイン）も C: に入っています。「CC HELLO」でコンパイル、「CLINK HELLO」でリンクして HELLO.COM ができます（説明は C:BDSC.TXT）。「アセンブラ / PL/M / BASIC / C」タブで言語を「BASIC」か「C」にすると、サンプルを選んで「実行」「コンパイルして実行」を押すだけで、ソースを C: に保存し、CP/M の SUBMIT 機能で BASIC や CC・CLINK を自動で実行します（BASIC と C は CP/M で動くので、モードは自動で CP/M 2.2 になります。ソースは半角英数字だけ）。ディスクの出し入れは「CP/M」タブで行います。</p>
 <h3>モニタのコマンド（プロンプト「.」のあとに打つ）</h3>
 <table>
 <tr><td>D 開始,終了</td><td>メモリを16進と文字で表示（終了を省くと128バイト）。キーを押すと中断</td></tr>
@@ -319,11 +319,11 @@ body.isis #crt{border-color:#26201a}
 <script src="asm.js?v=6"></script>
 <script src="plm.js?v=8"></script>
 <script src="monitor.js?v=6"></script>
-<script src="samples.js?v=6"></script>
+<script src="samples.js?v=7"></script>
 <script src="isis.js?v=6"></script>
 <script src="cpmbasic.js?v=8"></script>
   <script src="cpmbdsc.js?v=9"></script>
   <script src="cpm.js?v=9"></script>
-<script src="app.js?v=10"></script>
+<script src="app.js?v=11"></script>
 </body>
 </html>
