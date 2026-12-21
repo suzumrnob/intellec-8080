@@ -143,23 +143,40 @@ $('cls').addEventListener('click',()=>{term.clear();term.render()});
 document.querySelectorAll('.tabs button').forEach(b=>b.addEventListener('click',()=>{document.querySelectorAll('.tabs button').forEach(x=>x.classList.toggle('on',x===b));document.querySelectorAll('.pane').forEach(p=>p.hidden=p.id!==b.dataset.p)}));
 // ===== アセンブラ =====
 const src=$('src');
-$('sample').innerHTML='<option value="">サンプルを選ぶ…</option>'+SAMPLES.map((s,i)=>`<option value="${i}">${s.name}</option>`).join('');
-$('sample').addEventListener('change',e=>{if(e.target.value==='')return;src.value=SAMPLES[+e.target.value].src;save();e.target.value=''});
-function save(){try{localStorage.setItem('i8080-src',src.value)}catch(e){}}
+// 言語（アセンブラ / PL/M-80）
+const PLM_SAMPLES=Object.entries(typeof ISIS_FILES!=='undefined'?ISIS_FILES:{}).filter(([k])=>k.endsWith('.PLM')).map(([k,v])=>({name:k,src:v}));
+let lang='asm';try{lang=localStorage.getItem('i8080-lang')==='plm'?'plm':'asm'}catch(e){}
+const srcKey=()=>lang==='plm'?'i8080-plm':'i8080-src';
+const curSamples=()=>lang==='plm'?PLM_SAMPLES:SAMPLES;
+function setLang(l,init){if(!init)save();lang=l;$('lang').value=l;try{localStorage.setItem('i8080-lang',l)}catch(e){}
+const P=l==='plm';$('asm').textContent=P?'コンパイル':'アセンブル';$('asmrun').textContent=P?'コンパイルして実行':'アセンブルして実行';
+src.setAttribute('aria-label',P?'PL/M-80 のソース':'アセンブリのソース');
+const dn=$('dsname');if(dn)dn.value=dn.value.replace(/\.(ASM|PLM)$/i,P?'.PLM':'.ASM');
+$('sample').innerHTML='<option value="">サンプルを選ぶ…</option>'+curSamples().map((s,i)=>`<option value="${i}">${s.name}</option>`).join('');
+let v=null;try{v=localStorage.getItem(srcKey())}catch(e){}src.value=v||(curSamples()[0]||{src:''}).src;
+$('asmerr').hidden=true;$('asmmsg').textContent='';$('lst').textContent='';lastAsm=null}
+$('lang').addEventListener('change',e=>setLang(e.target.value));
+$('sample').addEventListener('change',e=>{if(e.target.value==='')return;src.value=curSamples()[+e.target.value].src;save();e.target.value=''});
+function save(){try{localStorage.setItem(srcKey(),src.value)}catch(e){}}
 src.addEventListener('input',save);
 src.addEventListener('keydown',e=>{if(e.key==='Tab'){e.preventDefault();const s=src.selectionStart,t=src.selectionEnd;src.setRangeText('\t',s,t,'end');save()}});
-try{src.value=localStorage.getItem('i8080-src')||SAMPLES[0].src}catch(e){src.value=SAMPLES[0].src}
 let lastAsm=null;
-function doAsm(){const r=Asm8080.assemble(src.value);lastAsm=r;
-const err=$('asmerr');
+setLang(lang,true);
+function doAsm(){const err=$('asmerr');let plm=null;
+if(lang==='plm'){plm=PLM80.compile(src.value);
+if(plm.errors.length){lastAsm=null;err.innerHTML=plm.errors.map(e=>`<li data-l="${e.line}">${e.line} 行目: ${e.msg.replace(/</g,'&lt;')}</li>`).join('');err.hidden=false;$('asmmsg').textContent=`コンパイルエラー ${plm.errors.length} 件。メモリには書き込んでいません。`;$('lst').textContent='';return null}}
+const r=Asm8080.assemble(plm?plm.asm:src.value);lastAsm=r;r.plm=plm;
+if(plm&&r.errors.length){err.innerHTML=r.errors.map(e=>`<li>コード生成の内部エラー (生成コード ${e.line} 行目): ${e.msg.replace(/</g,'&lt;')}</li>`).join('');err.hidden=false;$('asmmsg').textContent='';$('lst').textContent=Asm8080.listingText(r);return null}
 if(r.errors.length){err.innerHTML=r.errors.map(e=>`<li data-l="${e.line}">${e.line} 行目: ${e.msg.replace(/</g,'&lt;')}</li>`).join('');err.hidden=false;$('asmmsg').textContent=`エラー ${r.errors.length} 件。メモリには書き込んでいません。`;$('lst').textContent=Asm8080.listingText(r);return null}
 err.hidden=true;let lo=0x10000,hi=-1,rom=0;
 for(const[a,b]of r.bytes){if(a>=0xf800&&romProtect){rom++;continue}mem[a]=b;lo=Math.min(lo,a);hi=Math.max(hi,a)}
 const entry=r.start!==null?r.start:(r.bytes.size?lo:0);r.entry=entry;
 $('asmmsg').textContent=r.bytes.size?`${r.bytes.size} バイトを ${H(lo,4)}H～${H(hi,4)}H に書き込みました。実行開始は ${H(entry,4)}H。モニタで「G ${H(entry,4)}」と打つと実行します。`+(rom?` (ROM 領域の ${rom} バイトは書き込み禁止のため無視)`:''):'出力するコードがありません。';
-$('lst').textContent=Asm8080.listingText(r);refresh(true);return r}
+if(plm){$('asmmsg').textContent='コンパイル成功。'+$('asmmsg').textContent+(plm.usesIsis&&mode!=='isis'?' ※ ISIS-II のシステムコールを使っているので、上の「モード」を ISIS-II にしてから実行してください。':'')}
+$('lst').textContent=(plm?'; ----- PL/M-80 から生成した 8080 コード -----\n':'')+Asm8080.listingText(r);refresh(true);return r}
 $('asm').addEventListener('click',doAsm);
 $('asmrun').addEventListener('click',()=>{const r=doAsm();if(!r||!r.bytes.size)return;
+if(r.plm&&r.plm.usesIsis&&mode!=='isis')return;
 if(mode==='isis'){if(isis.state!=='cli'){$('asmmsg').textContent+=' （ISIS-II でプログラム実行中のため、終わってからもう一度押してください）';return}term.put(13);term.put(10);isis.runAt(r.entry);start();crt.focus();return}
 sendKeys('G '+H(r.entry,4)+'\r');start();crt.focus()});
 $('asmerr').addEventListener('click',e=>{const li=e.target.closest('li');if(!li)return;const n=+li.dataset.l;const lines=src.value.split('\n');let p=0;for(let i=0;i<n-1;i++)p+=lines[i].length+1;src.focus();src.setSelectionRange(p,p+(lines[n-1]||'').length)});
