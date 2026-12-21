@@ -627,7 +627,7 @@ function importImage(d,data){const D=DRV[d];for(let t=0;t<D.tracks;t++){const k=
 function b64(s){const b=atob(s);const u=new Uint8Array(b.length);for(let i=0;i<b.length;i++)u[i]=b.charCodeAt(i);return u}
 async function inflate(u){const ds=new DecompressionStream('deflate-raw');const r=new Response(new Blob([u]).stream().pipeThrough(ds));return new Uint8Array(await r.arrayBuffer())}
 let archive=null;
-async function getArchive(){if(archive)return archive;const m=new Map();for(const B of [CPM_BLOB,typeof CPM_BLOB2!=='undefined'?CPM_BLOB2:'']){if(!B)continue;const raw=await inflate(b64(B));let p=0;const dv=new DataView(raw.buffer);
+async function getArchive(){if(archive)return archive;const m=new Map();for(const B of [CPM_BLOB,typeof CPM_BLOB2!=='undefined'?CPM_BLOB2:'',typeof CPM_BLOB3!=='undefined'?CPM_BLOB3:'']){if(!B)continue;const raw=await inflate(b64(B));let p=0;const dv=new DataView(raw.buffer);
 while(p<raw.length){const nl=raw[p++];const name=String.fromCharCode(...raw.subarray(p,p+nl));p+=nl;const len=dv.getUint32(p,true);p+=4;m.set(name,raw.slice(p,p+len));p+=len}}archive=m;return archive}
 async function writeSystem(){const ar=await getArchive();const sys=ar.get('CCPBDOS.SYS');
 const bios=Asm8080.assemble(CPM_SRC['BIOS.ASM']);if(bios.errors.length){console.error('BIOS',bios.errors);return}
@@ -640,7 +640,7 @@ async function seedFiles(newOnly){const ar=await getArchive();for(const[n,data]o
 for(const[n,s]of Object.entries(CPM_SRC))writeFile(2,0,n,txt(s));writeFile(2,0,'MON.COM',new Uint8Array([0xC3,0x00,0xF8]))}
 // ===== 起動時 =====
 async function init(){try{db=await idbOpen();for(const[k,v]of await idbAll())tracks.set(k,new Uint8Array(v))}catch(e){db=null}
-try{await writeSystem();const sv=await metaGet('seeded');if(sv!==3){await seedFiles(typeof sv==='number');metaPut('seeded',3)}}catch(e){console.error(e);msg('CP/M のシステムを用意できませんでした: '+e.message)}
+try{await writeSystem();const sv=await metaGet('seeded');const want=3+(typeof CPM_BLOB3!=='undefined');if(sv!==want&&!(sv>want)){await seedFiles(typeof sv==='number');metaPut('seeded',want)}}catch(e){console.error(e);msg('CP/M のシステムを用意できませんでした: '+e.message)}
 refresh()}
 // ===== 画面 =====
 const $=i=>typeof document!=='undefined'?document.getElementById(i):null;
