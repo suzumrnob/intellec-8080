@@ -162,6 +162,7 @@ if(want&&!s.type)err('UNTYPED PROCEDURE IN EXPRESSION: '+s.name);
 if(s.external){const x=s.external;if(x.isis!==undefined)usesIsis=true;
 if(x.isis===true){g(args[0]||num(0));E('PUSH H');g(args[1]||num(0));E('XCHG','POP B','CALL 0040H');return}
 if(x.isis!==undefined){rt.add('PB');args.forEach((a,i)=>{g(a);E('SHLD ??PB+'+(i*2))});E('MVI C,'+x.isis,'LXI D,??PB','CALL 0040H');return}
+               if(x.bdos){g(args[1]||num(0));E('PUSH H');g(args[0]||num(0));E('MOV C,L','POP D','CALL 0005H');if(x.bdos===2)E('MOV L,A','MVI H,0');return}
 if(x.mon){if(args[0]){g(args[0]);E('MOV C,L')}E('CALL '+hx(x.mon));if(x.ret==='BYTE')E('MOV L,A','MVI H,0');else if(x.ret==='ADDRESS')E('MOV H,B','MOV L,A');return}}
 if(s.reentrant){
 const sv=[];for(const[l,n]of s.locals){for(let i=0;i+1<n;i+=2)sv.push(['W',l+(i?'+'+i:'')]);if(n&1)sv.push(['B',l+'+'+(n-1)])}
@@ -291,7 +292,7 @@ let type=null,ext=false,interrupt=null,reentrant=false;
 for(;;){if(accept('BYTE'))type='BYTE';else if(accept('ADDRESS'))type='ADDRESS';else if(accept('PUBLIC')){}else if(accept('REENTRANT'))reentrant=true;else if(accept('EXTERNAL'))ext=true;else if(accept('INTERRUPT')){const e=parseExpr();interrupt=constVal(e);if(interrupt===null||interrupt>7){err('INTERRUPT NUMBER MUST BE 0-7');interrupt=null}}else break}
 expect(';');
 const ps={kind:'proc',name,type,params,locals:[],label:'P'+sv.pre.slice(1)+'?'+name,external:null,interrupt};
-if(ext){if(ISISFN[name])ps.external={isis:ISISFN[name][0]};else if(name==='ISIS')ps.external={isis:true};else if(MONFN[name])ps.external={mon:MONFN[name][0],ret:MONFN[name][2]};else err('UNKNOWN EXTERNAL PROCEDURE '+name+' (KNOWN: ISIS, '+Object.keys(ISISFN).join(', ')+', '+Object.keys(MONFN).join(', ')+')',line);
+if(ext){if(ISISFN[name])ps.external={isis:ISISFN[name][0]};else if(name==='ISIS')ps.external={isis:true};else if(MONFN[name])ps.external={mon:MONFN[name][0],ret:MONFN[name][2]};else if(/^MON[123]$/.test(name))ps.external={bdos:+name[3]};else err('UNKNOWN EXTERNAL PROCEDURE '+name+' (KNOWN: ISIS, MON1, MON2, MON3, '+Object.keys(ISISFN).join(', ')+', '+Object.keys(MONFN).join(', ')+')',line);if(opt.cpm&&ps.external&&ps.external.isis)err('ISIS SYSTEM CALL '+name+' CAN NOT BE USED ON CP/M (USE MON1, MON2, MON3)',line);
 if(ISISFN[name]&&params.length!==ISISFN[name][1])err(`${name} SHOULD HAVE ${ISISFN[name][1]} PARAMETER(S)`,line)}
 ps.reentrant=reentrant;define(name,ps,line);
 scope=psc;const sb=cur;cur=[];procStack.push(ps);
