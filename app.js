@@ -73,8 +73,8 @@ const isCall=op===0xcd||(op&0xc7)===0xc4||op===0xdd||op===0xed||op===0xfd;const 
 if(isCall||isRst){tempBp=(cpu.pc+(isCall?3:1))&0xffff;cpu.step();if(cpu.pc===tempBp){tempBp=-1;refresh(true);return}start()}else stepOne()}
 function reset(){running=false;cpu.reset();kbd.length=0;
 if(mode==='isis'){isis.boot();refresh(true);start();return}
-cpu.pc=0xf800;term.put(13);term.put(10);setStatus('リセット');refresh(true);start()}
-function setMode(m){mode=m;$('mode').value=m;document.body.classList.toggle('isis',m==='isis');if(m==='mon'){isis.state='off';term.clear()}reset();crt.focus()}
+cpu.pc=0xf800;term.put(13);term.put(10);if(mode==='cpm'){sendKeys('B\r');setStatus('CP/M 2.2 を C: から起動します（モニタの B コマンド）');}else setStatus('リセット');refresh(true);start()}
+function setMode(m){mode=m;$('mode').value=m;document.body.classList.toggle('isis',m==='isis');if(m!=='isis'){isis.state='off';term.clear()}reset();crt.focus()}
 function updButtons(){$('run').disabled=running;$('stop').disabled=!running;$('step').disabled=running;$('over').disabled=running;
 document.querySelectorAll('.reg input').forEach(e=>e.readOnly=running);$('led-run').classList.toggle('on',running)}
 // ===== 表示 =====
