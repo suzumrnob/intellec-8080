@@ -186,6 +186,14 @@ body.isis #crt{border-color:#26201a}
 <tr><td>外部手続き</td><td>EXTERNAL で宣言すると ISIS-II のシステムコール（OPEN CLOSE DELETE READ WRITE SEEK LOAD RENAME CONSOL EXIT ATTRIB RESCAN ERROR WHOCON SPATH、汎用の ISIS）と、モニタの CI CO RI PO LO CSTS MEMCK を呼べます</td></tr>
 <tr><td>未対応</td><td>STRUCTURE、モジュール分割と LINK/LOCATE、PLUS/MINUS のキャリー連鎖（ふつうの + - として扱う）、相互再帰</td></tr>
 </table>
+<h3>BASIC インタープリター（PL/M-80 で書いたオリジナル実装）</h3>
+<p>ISIS-II で「BASIC」と打つと起動します（「BASIC GUESS.BAS」で読み込んで実行）。ソースは :F0:BASIC.PLM で、「PLM80 BASIC.PLM」で作り直せます。数は 16 ビット整数、変数は A〜Z と文字列 A$〜Z$（80 文字まで）、配列は @(i) です。ESC で実行を止め、BYE で ISIS に戻ります。</p>
+<table>
+<tr><td>文</td><td>PRINT（; , TAB）、INPUT、LET、IF THEN、GOTO、GOSUB、RETURN、FOR TO STEP、NEXT、END、STOP、REM、POKE</td></tr>
+<tr><td>関数</td><td>RND ABS SGN PEEK FRE LEN ASC VAL CHR$ STR$ LEFT$ RIGHT$ MID$、演算子 + - * / MOD AND OR NOT = &lt;&gt; &lt; &gt; &lt;= &gt;=</td></tr>
+<tr><td>コマンド</td><td>RUN、LIST [行]、NEW、SAVE "名前"、LOAD "名前"（拡張子 .BAS は省略可）、BYE</td></tr>
+<tr><td>サンプル</td><td>GUESS（数当て）、PRIMES（素数）、KUKU（九九）、HANOI（ハノイの塔）、LUNAR（月着陸）、STRING（文字列）、TREK（ミニ・スタートレック）。速度を「最高速」にすると快適です</td></tr>
+</table>
 <h3>モニタのコマンド（プロンプト「.」のあとに打つ）</h3>
 <table>
 <tr><td>D 開始,終了</td><td>メモリを16進と文字で表示（終了を省くと128バイト）。キーを押すと中断</td></tr>
@@ -284,12 +292,12 @@ body.isis #crt{border-color:#26201a}
 </section>
 </div>
 </main>
-<script src="cpu.js?v=3"></script>
-<script src="asm.js?v=3"></script>
-<script src="plm.js?v=3"></script>
-<script src="monitor.js?v=3"></script>
-<script src="samples.js?v=3"></script>
-<script src="isis.js?v=3"></script>
-<script src="app.js?v=3"></script>
+<script src="cpu.js?v=4"></script>
+<script src="asm.js?v=4"></script>
+<script src="plm.js?v=4"></script>
+<script src="monitor.js?v=4"></script>
+<script src="samples.js?v=4"></script>
+<script src="isis.js?v=4"></script>
+<script src="app.js?v=4"></script>
 </body>
 </html>
