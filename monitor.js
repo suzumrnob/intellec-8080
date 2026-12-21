@@ -164,6 +164,8 @@ CMDTBL:\tDB\t'D'
 \tDW\tCMDW
 \tDB\t'E'
 \tDW\tCMDE
+\tDB\t'B'
+\tDW\tCMDB
 \tDB\t'?'
 \tDW\tCMDHLP
 \tDB\t0
@@ -701,6 +703,23 @@ PCRLF:\tMVI\tC,0DH
 \tJMP\tPO
 ;
 ;=== ? コマンド一覧 ===
+;=== B  C: から CP/M を起動（トラック 0 レコード 0 を 0080H に読んで実行）===
+CMDB:\tMVI\tA,2
+\tOUT\t0E0H
+\tXRA\tA
+\tOUT\t0E1H
+\tOUT\t0E2H
+\tOUT\t0E3H
+\tOUT\t0E6H
+\tMVI\tA,80H
+\tOUT\t0E5H
+\tMVI\tA,1
+\tOUT\t0E7H
+\tIN\t0E7H
+\tORA\tA
+\tJNZ\tERROR
+\tJMP\t0080H
+;
 CMDHLP:\tLXI\tH,HLPMSG
 \tCALL\tPMSG
 \tJMP\tWSTART
@@ -903,6 +922,6 @@ HLPMSG:\tDB\t0DH,0AH,'D s,e  DISPLAY      S a      SUBSTITUTE'
 \tDB\t0DH,0AH,'F s,e,d FILL        M s,e,d  MOVE'
 \tDB\t0DH,0AH,'H a,b  HEX ADD/SUB  R [b]    READ HEX TAPE'
 \tDB\t0DH,0AH,'W s,e  PUNCH HEX    E [a]    PUNCH END'
-\tDB\t0DH,0AH,'CI=F803 CO=F809 CSTS=F812 EXIT=JMP 0',0
+\tDB\t0DH,0AH,'B      BOOT CP/M    EXIT=JMP 0',0
 \tEND
 `;
