@@ -83,6 +83,8 @@ textarea{width:100%;background:#0a1a36;color:var(--ink);border:1px solid var(--l
 pre.out{background:#0a1a36;border:1px solid var(--line);border-radius:8px;padding:10px;margin:8px 0 0;font:13px/1.45 "IBM Plex Mono",monospace;max-height:320px;overflow:auto;white-space:pre}
 #asmerr{background:#3a1020;border:1px solid #a33;border-radius:8px;padding:8px 8px 8px 28px;margin:8px 0 0;color:#ffc2c2;font-family:"IBM Plex Mono",monospace;font-size:13px}
 #asmerr li{cursor:pointer}
+.cpmlist{display:grid;grid-template-columns:repeat(auto-fill,minmax(170px,1fr));gap:4px 12px;margin:8px 0;font-family:"IBM Plex Mono",monospace;font-size:13px}
+.cpmlist span{color:var(--mut,#8aa);margin-left:6px;font-size:12px}
 #asmmsg{margin:8px 0 0;font-size:14px;color:#bfe6c9}
 .pane p{margin:6px 0}
 .pane h3{margin:14px 0 6px;font-size:15px}
@@ -101,6 +103,7 @@ body.isis #crt{border-color:#26201a}
 <div class="tabs" role="tablist">
 <button class="on" data-p="p-asm">アセンブラ / PL/M</button>
 <button data-p="p-disk">ディスク</button>
+<button data-p="p-cpm">CP/M</button>
 <button data-p="p-tape">紙テープ</button>
 <button data-p="p-prn">プリンタ</button>
 <button data-p="p-rom">ROM</button>
@@ -133,6 +136,22 @@ body.isis #crt{border-color:#26201a}
 <div class="bar" style="margin-top:8px"><button id="dsamp">サンプルを :F0: に入れ直す</button><button id="dfmt">フォーマット</button></div>
 <p id="dmsg" class="hint"></p>
 <p class="hint">ファイル名は ISIS の決まりに合わせて「名前6文字.拡張子3文字」（英数字）に直して入れます。ISIS-II 用の実行ファイル（OMF 形式）や Intel HEX を入れると、ISIS-II 互換モードで名前を打って実行できます。</p>
+</div>
+<div class="pane" id="p-cpm" hidden>
+<p class="hint">CP/M 2.2 のディスクです。モードを「モニタ」にして、モニタで「B」と打つと C: から起動します（CCP=C000H、BDOS=C806H、BIOS=D600H）。モニタに戻るには「MON」。中身はこのブラウザに保存されます。</p>
+<div class="bar"><select id="cpmdrv" aria-label="CP/M ドライブ"></select><button id="cpmref">表示を更新</button><span id="cpmfree" class="hint"></span></div>
+<div id="cpmlist" class="cpmlist"></div>
+<div class="bar" style="margin-top:10px">
+<label class="bar"><span>パソコンのファイルを入れる</span><input type="file" id="cpmup" multiple></label>
+<button id="cpmget">選んだファイルを保存</button><button id="cpmdel">選んだファイルを消す</button>
+</div>
+<div class="bar" style="margin-top:8px">
+<button id="cpmimgout">ドライブのイメージを保存</button>
+<label class="bar"><span>イメージを読み込む</span><input type="file" id="cpmimgin"></label>
+<button id="cpmfmt">ドライブを空にする</button><button id="cpmseed">C: に標準ファイルを入れ直す</button>
+</div>
+<p id="cpmmsg" class="hint"></p>
+<p class="hint">A: B: は 1MB、C: D: E: は 20MB のハードディスクを 8MB＋8MB＋4MB に分けたものです（CP/M 2.2 は 1 ドライブ 8MB まで）。1 トラック 128 レコード（16KB）、セクタ変換なし。イメージは .IMG（トラック順のそのままのバイト列）です。CP/M 2.2 本体と PIP などのユーティリティは Digital Research のもので、2022 年に権利者の DRDOS 社が自由な利用・改変・再配布を認めています（C:LICENSE.TXT）。</p>
 </div>
 <div class="pane" id="p-tape" hidden>
 <h3>テープリーダ（モニタの R コマンドで読む）</h3>
@@ -194,6 +213,8 @@ body.isis #crt{border-color:#26201a}
 <tr><td>コマンド</td><td>RUN、LIST [行]、NEW、SAVE "名前"、LOAD "名前"（拡張子 .BAS は省略可）、BYE</td></tr>
 <tr><td>サンプル</td><td>GUESS（数当て）、PRIMES（素数）、KUKU（九九）、HANOI（ハノイの塔）、LUNAR（月着陸）、STRING（文字列）、TREK（ミニ・スタートレック）。速度を「最高速」にすると快適です</td></tr>
 </table>
+<h3>CP/M 2.2（モニタの B コマンドで起動）</h3>
+<p>モニタで「B」と打つと、C: のシステムトラックから CCP・BDOS（Digital Research の原本）と BIOS（オリジナル）を C000H〜D84BH に読み込んで起動します。端末・プリンタ・紙テープはモニタの CI/CO/LO/PO/RI を通して使います。C: には ASM DDT DUMP ED LOAD PIP STAT SUBMIT XSUB、例の HELLO.ASM、BIOS のソースが入っています。「ASM HELLO」「LOAD HELLO」「HELLO」と打つと、アセンブルから実行まで試せます。ディスクの出し入れは「CP/M」タブで行います。</p>
 <h3>モニタのコマンド（プロンプト「.」のあとに打つ）</h3>
 <table>
 <tr><td>D 開始,終了</td><td>メモリを16進と文字で表示（終了を省くと128バイト）。キーを押すと中断</td></tr>
@@ -205,6 +226,7 @@ body.isis #crt{border-color:#26201a}
 <tr><td>H 値1,値2</td><td>16進の和と差</td></tr>
 <tr><td>R バイアス</td><td>紙テープリーダから Intel HEX を読む</td></tr>
 <tr><td>W 開始,終了 / E 番地</td><td>紙テープパンチへ Intel HEX を書く / 終わりのレコード</td></tr>
+<tr><td>B</td><td>C: から CP/M 2.2 を起動</td></tr>
 </table>
 <h3>プログラムから使える入口（ISIS モニタと同じ番地）</h3>
 <table>
@@ -292,12 +314,13 @@ body.isis #crt{border-color:#26201a}
 </section>
 </div>
 </main>
-<script src="cpu.js?v=5"></script>
-<script src="asm.js?v=5"></script>
-<script src="plm.js?v=5"></script>
-<script src="monitor.js?v=5"></script>
-<script src="samples.js?v=5"></script>
-<script src="isis.js?v=5"></script>
-<script src="app.js?v=5"></script>
+<script src="cpu.js?v=6"></script>
+<script src="asm.js?v=6"></script>
+<script src="plm.js?v=6"></script>
+<script src="monitor.js?v=6"></script>
+<script src="samples.js?v=6"></script>
+<script src="isis.js?v=6"></script>
+<script src="cpm.js?v=6"></script>
+<script src="app.js?v=6"></script>
 </body>
 </html>
