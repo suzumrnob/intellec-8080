@@ -1,0 +1,178 @@
+// INTELLEC-8080 エミュレータ 画面と実機の制御
+{
+const $=i=>document.getElementById(i);
+const H=Asm8080.hex;
+// ===== 実機 =====
+const mem=new Uint8Array(65536);
+let romName='内蔵モニタ',romProtect=true;
+const kbd=[],reader=[];let punch='',printer='',idle=0;
+const bus={
+rd:a=>mem[a],
+wr:(a,v)=>{if(a>=0xf800&&romProtect)return;mem[a]=v},
+inp:p=>{switch(p){
+case 0xf6:{idle=0;return kbd.length?kbd.shift():0}
+case 0xf7:{if(kbd.length){idle=0;return 3}idle++;return 1}
+case 0xf8:return reader.length?reader.shift():0;
+case 0xf9:return reader.length?3:1;
+case 0xfb:case 0xfd:return 1;
+default:return 0xff}},
+out:(p,v)=>{if(p===0xf6)term.put(v);else if(p===0xfa){punch+=String.fromCharCode(v&127);dirty.punch=true}else if(p===0xfc){printer+=String.fromCharCode(v&127);dirty.prn=true}}};
+const cpu=new I8080(bus);
+const dirty={punch:false,prn:false};
+function loadMonitor(){const r=Asm8080.assemble(MONITOR_SRC);if(r.errors.length){console.error(r.errors);return}
+for(let a=0xf800;a<=0xffff;a++)mem[a]=0xff;for(const[a,b]of r.bytes)mem[a]=b;romName='内蔵モニタ (ISIS互換オリジナル)'}
+// ===== 端末 =====
+const COLS=80,ROWS=24;
+const term={buf:[],cx:0,cy:0,dirty:true,
+clear(){this.buf=Array.from({length:ROWS},()=>Array(COLS).fill(' '));this.cx=this.cy=0;this.dirty=true},
+lf(){this.cy++;if(this.cy>=ROWS){this.buf.shift();this.buf.push(Array(COLS).fill(' '));this.cy=ROWS-1}},
+put(v){v&=127;this.dirty=true;
+if(v===13)this.cx=0;else if(v===10)this.lf();else if(v===8){if(this.cx>0)this.cx--}
+else if(v===12)this.clear();else if(v===7){const s=$('crt');s.classList.remove('bell');void s.offsetWidth;s.classList.add('bell')}
+else if(v>=32&&v<127){this.buf[this.cy][this.cx]=String.fromCharCode(v);this.cx++;if(this.cx>=COLS){this.cx=0;this.lf()}}},
+render(){if(!this.dirty)return;this.dirty=false;
+const esc=c=>c==='<'?'&lt;':c==='>'?'&gt;':c==='&'?'&amp;':c;
+$('scr').innerHTML=this.buf.map((row,y)=>{if(y!==this.cy)return row.map(esc).join('');
+return row.slice(0,this.cx).map(esc).join('')+'<span class="cur">'+esc(row[this.cx]||' ')+'</span>'+row.slice(this.cx+1).map(esc).join('')}).join('\n')}};
+term.clear();
+// 80桁が画面幅に収まるよう文字の大きさを合わせる
+function fitCrt(){const c=$('crt'),s=$('scr');const w=c.clientWidth-30;s.style.fontSize='20px';const pw=s.getBoundingClientRect().width||1;s.style.fontSize=Math.max(10,Math.min(22,20*w/pw)).toFixed(2)+'px'}
+const fitObs=new ResizeObserver(fitCrt);fitObs.observe($('crt'));if(document.fonts)document.fonts.ready.then(fitCrt);
+function sendKeys(s){for(const ch of s){const c=ch.charCodeAt(0);if(c<128)kbd.push(c===10?13:c)}}
+// ===== 実行制御 =====
+let running=false,speed='2m',lastT=0,tempBp=-1,status='';
+const bps=new Set();
+function setStatus(s){status=s;$('st').textContent=s}
+function start(){if(running)return;running=true;lastT=performance.now();setStatus('実行中');updButtons();requestAnimationFrame(frame)}
+function stop(msg){running=false;tempBp=-1;setStatus(msg||'停止');updButtons();refresh(true)}
+function frame(t){if(!running)return;
+const dt=Math.min(100,t-lastT);lastT=t;
+const target=speed==='max'?1e9:Math.max(1,dt)*2000;
+const tLimit=performance.now()+(speed==='max'?14:10);
+const c0=cpu.cycles;let first=true,n=0;idle=0;
+while(cpu.cycles-c0<target){
+if(!first&&(bps.has(cpu.pc)||cpu.pc===tempBp)){stop(cpu.pc===tempBp?'ステップオーバー完了':'ブレークポイント '+H(cpu.pc,4)+'H で停止');return}
+first=false;cpu.step();
+if(cpu.halt&&!cpu.ie){stop('HLT 命令で停止 ('+H((cpu.pc-1)&0xffff,4)+'H)');return}
+if(idle>300)break;
+if((++n&4095)===0&&performance.now()>tLimit)break}
+refresh(false);requestAnimationFrame(frame)}
+function stepOne(){if(running)return;cpu.halt=false;cpu.step();setStatus('1命令実行: PC='+H(cpu.pc,4)+'H');refresh(true)}
+function stepOver(){if(running)return;const op=mem[cpu.pc];
+const isCall=op===0xcd||(op&0xc7)===0xc4||op===0xdd||op===0xed||op===0xfd;const isRst=(op&0xc7)===0xc7;
+if(isCall||isRst){tempBp=(cpu.pc+(isCall?3:1))&0xffff;cpu.step();if(cpu.pc===tempBp){tempBp=-1;refresh(true);return}start()}else stepOne()}
+function reset(){const wasRun=running;running=false;cpu.reset();cpu.pc=0xf800;kbd.length=0;term.put(13);term.put(10);setStatus('リセット');refresh(true);if(wasRun||true)start()}
+function updButtons(){$('run').disabled=running;$('stop').disabled=!running;$('step').disabled=running;$('over').disabled=running;
+document.querySelectorAll('.reg input').forEach(e=>e.readOnly=running);$('led-run').classList.toggle('on',running)}
+// ===== 表示 =====
+const REGS=[['A',1],['F',1],['B',1],['C',1],['D',1],['E',1],['H',1],['L',1],['SP',2],['PC',2]];
+const FLAGS=[['S','fs'],['Z','fz'],['AC','fac'],['P','fp'],['CY','fcy']];
+function regGet(n){return n==='SP'?cpu.sp:n==='PC'?cpu.pc:n==='F'?cpu.f:cpu[n.toLowerCase()]}
+function regSet(n,v){if(n==='SP')cpu.sp=v&0xffff;else if(n==='PC')cpu.pc=v&0xffff;else if(n==='F')cpu.f=v&255;else cpu[n.toLowerCase()]=v&255}
+$('regs').innerHTML=REGS.map(([n,w])=>`<label class="reg"><span>${n}</span><input id="r_${n}" maxlength="${w*2}" spellcheck="false" autocomplete="off"></label>`).join('');
+$('flags').innerHTML=FLAGS.map(([n])=>`<span class="flag" id="f_${n}"><i></i>${n}</span>`).join('');
+REGS.forEach(([n,w])=>{const e=$('r_'+n);e.addEventListener('change',()=>{const v=parseInt(e.value,16);if(!isNaN(v)&&!running){regSet(n,v)}refresh(true)});e.addEventListener('keydown',ev=>{if(ev.key==='Enter')e.blur()})});
+$('leds').innerHTML='<div class="ledrow"><b>ADDRESS</b>'+Array.from({length:16},(_,i)=>`<i id="la${15-i}"></i>`).join('')+'</div><div class="ledrow"><b>DATA</b>'+Array.from({length:8},(_,i)=>`<i id="ld${7-i}"></i>`).join('')+'</div>';
+let disStart=0xf800,memAddr=0x0100,frameN=0;
+function refresh(full){frameN++;term.render();
+if(!full&&frameN%3)return;
+REGS.forEach(([n,w])=>{const e=$('r_'+n);if(document.activeElement!==e)e.value=H(regGet(n),w*2)});
+FLAGS.forEach(([n,k])=>$('f_'+n).classList.toggle('on',!!cpu[k]));
+const pc=cpu.pc;for(let i=0;i<16;i++)$('la'+i).classList.toggle('on',!!(pc>>i&1));for(let i=0;i<8;i++)$('ld'+i).classList.toggle('on',!!(mem[pc]>>i&1));
+$('cyc').textContent=cpu.cycles.toLocaleString();
+if(full||frameN%6===0){renderDis();renderMem()}
+if(dirty.punch){dirty.punch=false;$('punch').value=punch}
+if(dirty.prn){dirty.prn=false;$('prn').textContent=printer}
+$('rdrn').textContent=reader.length}
+function disLines(from,n){const out=[];let a=from;for(let i=0;i<n;i++){const d=Asm8080.dis(x=>mem[x],a);out.push({a,d});a=(a+d.n)&0xffff}return out}
+function renderDis(){const N=18;const pc=cpu.pc;
+if($('follow').checked){let ls=disLines(disStart,N);if(!ls.slice(0,N-3).some(l=>l.a===pc))disStart=pc}
+const ls=disLines(disStart,N);
+$('dis').innerHTML=ls.map(({a,d})=>{const bytes=Array.from({length:d.n},(_,i)=>H(mem[(a+i)&0xffff],2)).join(' ');
+return`<div class="dl${a===pc?' pc':''}${bps.has(a)?' bp':''}" data-a="${a}"><i></i><span class="ad">${H(a,4)}</span><span class="by">${bytes}</span><span class="mn">${d.t}</span></div>`}).join('')}
+function renderMem(){const rows=[];const sp=cpu.sp,pc=cpu.pc,hl=cpu.hl;
+for(let r=0;r<12;r++){const base=(memAddr+r*16)&0xffff;let hx='',as='';
+for(let c=0;c<16;c++){const a=(base+c)&0xffff,v=mem[a];const cls=a===pc?'mpc':a===sp?'msp':a===hl?'mhl':'';
+hx+=(cls?`<b class="${cls}">`:'')+H(v,2)+(cls?'</b>':'')+(c===7?'  ':' ');as+=v>=32&&v<127?String.fromCharCode(v).replace('&','&amp;').replace('<','&lt;').replace('>','&gt;'):'.'}
+rows.push(`<span class="ad">${H(base,4)}</span>  ${hx} ${as}`)}
+$('mem').innerHTML=rows.join('\n')}
+$('dis').addEventListener('click',e=>{const l=e.target.closest('.dl');if(!l)return;const a=+l.dataset.a;bps.has(a)?bps.delete(a):bps.add(a);renderDis();renderBpList()});
+function renderBpList(){$('bplist').textContent=bps.size?[...bps].sort((x,y)=>x-y).map(a=>H(a,4)+'H').join('  '):'なし'}
+$('disgo').addEventListener('click',()=>{const v=parseInt($('disaddr').value,16);if(!isNaN(v)){$('follow').checked=false;disStart=v&0xffff;renderDis()}});
+$('disaddr').addEventListener('keydown',e=>{if(e.key==='Enter')$('disgo').click()});
+$('bpclr').addEventListener('click',()=>{bps.clear();renderDis();renderBpList()});
+$('memgo').addEventListener('click',()=>{const v=parseInt($('memaddr').value,16);if(!isNaN(v)){memAddr=v&0xfff0;renderMem()}});
+$('memaddr').addEventListener('keydown',e=>{if(e.key==='Enter')$('memgo').click()});
+$('memup').addEventListener('click',()=>{memAddr=(memAddr-0xc0)&0xffff;renderMem()});
+$('memdn').addEventListener('click',()=>{memAddr=(memAddr+0xc0)&0xffff;renderMem()});
+// ===== ボタン =====
+$('run').addEventListener('click',()=>{cpu.halt=false;start();$('crt').focus()});
+$('stop').addEventListener('click',()=>stop('停止 (PC='+H(cpu.pc,4)+'H)'));
+$('step').addEventListener('click',stepOne);
+$('over').addEventListener('click',stepOver);
+$('reset').addEventListener('click',()=>{reset();$('crt').focus()});
+$('speed').addEventListener('change',e=>speed=e.target.value);
+addEventListener('keydown',e=>{if(e.key==='F5'&&!e.ctrlKey){e.preventDefault();running?stop():$('run').click()}else if(e.key==='F10'){e.preventDefault();stepOver()}else if(e.key==='F11'){e.preventDefault();stepOne()}});
+// ===== キーボード =====
+const crt=$('crt');
+crt.addEventListener('keydown',e=>{if(e.ctrlKey&&e.key.length===1&&/[a-z@\[\]\\^_]/i.test(e.key)){if(e.key.toLowerCase()==='v')return;e.preventDefault();kbd.push(e.key.toUpperCase().charCodeAt(0)&31);return}
+if(e.metaKey||e.altKey)return;
+const m={Enter:13,Backspace:8,Escape:27,Tab:9,Delete:127};
+if(m[e.key]!==undefined){e.preventDefault();kbd.push(m[e.key]);return}
+if(e.key.length===1){const c=e.key.charCodeAt(0);if(c<128){e.preventDefault();kbd.push(c)}}});
+crt.addEventListener('paste',e=>{e.preventDefault();sendKeys((e.clipboardData||window.clipboardData).getData('text').replace(/\r\n/g,'\r'))});
+crt.addEventListener('click',()=>crt.focus());
+$('mline').addEventListener('keydown',e=>{if(e.key==='Enter'){e.preventDefault();sendKeys($('mline').value+'\r');$('mline').value=''}});
+$('msend').addEventListener('click',()=>{sendKeys($('mline').value+'\r');$('mline').value=''});
+$('mesc').addEventListener('click',()=>kbd.push(27));
+$('cls').addEventListener('click',()=>{term.clear();term.render()});
+// ===== タブ =====
+document.querySelectorAll('.tabs button').forEach(b=>b.addEventListener('click',()=>{document.querySelectorAll('.tabs button').forEach(x=>x.classList.toggle('on',x===b));document.querySelectorAll('.pane').forEach(p=>p.hidden=p.id!==b.dataset.p)}));
+// ===== アセンブラ =====
+const src=$('src');
+$('sample').innerHTML='<option value="">サンプルを選ぶ…</option>'+SAMPLES.map((s,i)=>`<option value="${i}">${s.name}</option>`).join('');
+$('sample').addEventListener('change',e=>{if(e.target.value==='')return;src.value=SAMPLES[+e.target.value].src;save();e.target.value=''});
+function save(){try{localStorage.setItem('i8080-src',src.value)}catch(e){}}
+src.addEventListener('input',save);
+src.addEventListener('keydown',e=>{if(e.key==='Tab'){e.preventDefault();const s=src.selectionStart,t=src.selectionEnd;src.setRangeText('\t',s,t,'end');save()}});
+try{src.value=localStorage.getItem('i8080-src')||SAMPLES[0].src}catch(e){src.value=SAMPLES[0].src}
+let lastAsm=null;
+function doAsm(){const r=Asm8080.assemble(src.value);lastAsm=r;
+const err=$('asmerr');
+if(r.errors.length){err.innerHTML=r.errors.map(e=>`<li data-l="${e.line}">${e.line} 行目: ${e.msg.replace(/</g,'&lt;')}</li>`).join('');err.hidden=false;$('asmmsg').textContent=`エラー ${r.errors.length} 件。メモリには書き込んでいません。`;$('lst').textContent=Asm8080.listingText(r);return null}
+err.hidden=true;let lo=0x10000,hi=-1,rom=0;
+for(const[a,b]of r.bytes){if(a>=0xf800&&romProtect){rom++;continue}mem[a]=b;lo=Math.min(lo,a);hi=Math.max(hi,a)}
+const entry=r.start!==null?r.start:(r.bytes.size?lo:0);r.entry=entry;
+$('asmmsg').textContent=r.bytes.size?`${r.bytes.size} バイトを ${H(lo,4)}H～${H(hi,4)}H に書き込みました。実行開始は ${H(entry,4)}H。モニタで「G ${H(entry,4)}」と打つと実行します。`+(rom?` (ROM 領域の ${rom} バイトは書き込み禁止のため無視)`:''):'出力するコードがありません。';
+$('lst').textContent=Asm8080.listingText(r);refresh(true);return r}
+$('asm').addEventListener('click',doAsm);
+$('asmrun').addEventListener('click',()=>{const r=doAsm();if(!r||!r.bytes.size)return;sendKeys('G '+H(r.entry,4)+'\r');start();crt.focus()});
+$('asmerr').addEventListener('click',e=>{const li=e.target.closest('li');if(!li)return;const n=+li.dataset.l;const lines=src.value.split('\n');let p=0;for(let i=0;i<n-1;i++)p+=lines[i].length+1;src.focus();src.setSelectionRange(p,p+(lines[n-1]||'').length)});
+function toHex(bytes,entry){const addrs=[...bytes.keys()].sort((a,b)=>a-b);let out='',i=0;
+while(i<addrs.length){const st=addrs[i];const rec=[bytes.get(st)];i++;while(i<addrs.length&&addrs[i]===st+rec.length&&rec.length<16){rec.push(bytes.get(addrs[i]));i++}
+let sum=rec.length+(st>>8)+(st&255);rec.forEach(b=>sum+=b);out+=':'+H(rec.length,2)+H(st,4)+'00'+rec.map(b=>H(b,2)).join('')+H((-sum)&255,2)+'\n'}
+entry=(entry||0)&0xffff;return out+':00'+H(entry,4)+'01'+H((-(1+(entry>>8)+(entry&255)))&255,2)+'\n'}
+$('tohex').addEventListener('click',()=>{const r=lastAsm&&!lastAsm.errors.length?lastAsm:doAsm();if(!r)return;$('rdr').value=toHex(r.bytes,r.entry);setReader();document.querySelector('[data-p="p-tape"]').click()});
+// ===== テープ =====
+function setReader(){reader.length=0;for(const ch of $('rdr').value.replace(/\r?\n/g,'\r\n'))reader.push(ch.charCodeAt(0)&127);$('rdrn').textContent=reader.length}
+$('rdrset').addEventListener('click',setReader);
+$('punchcopy').addEventListener('click',async()=>{try{await navigator.clipboard.writeText(punch);$('punchcopy').textContent='コピーしました'}catch(e){$('punch').select();$('punchcopy').textContent='選択しました。Ctrl+C でコピー'}setTimeout(()=>$('punchcopy').textContent='コピー',1500)});
+$('punchclr').addEventListener('click',()=>{punch='';$('punch').value=''});
+$('punch2rdr').addEventListener('click',()=>{$('rdr').value=punch;setReader()});
+$('prnclr').addEventListener('click',()=>{printer='';$('prn').textContent=''});
+// ===== ROM =====
+function parseIntelHex(t){const out=new Map();for(const line of t.split(/\r?\n/)){const l=line.trim();if(!l.startsWith(':'))continue;
+const n=parseInt(l.substr(1,2),16),a=parseInt(l.substr(3,4),16),ty=parseInt(l.substr(7,2),16);if(ty===1)break;if(ty!==0)continue;for(let i=0;i<n;i++)out.set((a+i)&0xffff,parseInt(l.substr(9+i*2,2),16))}return out}
+$('romfile').addEventListener('change',async e=>{const f=e.target.files[0];if(!f)return;const buf=new Uint8Array(await f.arrayBuffer());let msg;
+const txt=new TextDecoder().decode(buf.slice(0,64));
+if(/^\s*:[0-9A-Fa-f]{8}/.test(txt)){const m=parseIntelHex(new TextDecoder().decode(buf));let k=0;for(const[a,b]of m){if(a>=0xf800){mem[a]=b;k++}}msg=`Intel HEX から ${k} バイトを F800H～FFFFH に読み込みました。`}
+else{if(buf.length>2048){$('rommsg').textContent=`ファイルが大きすぎます (${buf.length} バイト)。2048 バイト以下の ROM イメージを選んでください。`;return}
+for(let a=0xf800;a<=0xffff;a++)mem[a]=0xff;mem.set(buf,0xf800);msg=`${buf.length} バイトを F800H から読み込みました。`}
+romName=f.name;$('romname').textContent=romName;$('rommsg').textContent=msg+'リセットして起動します。';e.target.value='';term.clear();reset()});
+$('rombuiltin').addEventListener('click',()=>{loadMonitor();$('romname').textContent=romName;$('rommsg').textContent='内蔵モニタに戻しました。';term.clear();reset()});
+$('romwp').addEventListener('change',e=>romProtect=e.target.checked);
+$('ramclr').addEventListener('click',()=>{mem.fill(0,0,0xf800);$('rommsg').textContent='RAM (0000H～F7FFH) を 0 にしました。';term.clear();reset()});
+// ===== 起動 =====
+loadMonitor();$('romname').textContent=romName;renderBpList();
+cpu.pc=0xf800;updButtons();refresh(true);start();
+}
