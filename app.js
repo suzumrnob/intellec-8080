@@ -28,7 +28,7 @@ const term={buf:[],cx:0,cy:0,dirty:true,
 clear(){this.buf=Array.from({length:ROWS},()=>Array(COLS).fill(' '));this.cx=this.cy=0;this.dirty=true},
 lf(){this.cy++;if(this.cy>=ROWS){this.buf.shift();this.buf.push(Array(COLS).fill(' '));this.cy=ROWS-1}},
 put(v){v&=127;this.dirty=true;
-if(v===13)this.cx=0;else if(v===10)this.lf();else if(v===8){if(this.cx>0)this.cx--}
+if(v===13)this.cx=0;else if(v===10)this.lf();else if(v===8){if(this.cx>0)this.cx--}else if(v===9){this.cx=Math.min(COLS-1,(this.cx+8)&~7)}
 else if(v===12)this.clear();else if(v===7){const s=$('crt');s.classList.remove('bell');void s.offsetWidth;s.classList.add('bell')}
 else if(v>=32&&v<127){this.buf[this.cy][this.cx]=String.fromCharCode(v);this.cx++;if(this.cx>=COLS){this.cx=0;this.lf()}}},
 render(){if(!this.dirty)return;this.dirty=false;
