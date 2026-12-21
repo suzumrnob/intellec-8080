@@ -20,8 +20,8 @@ function idbGet(k){return new Promise(res=>{try{const q=db.transaction('disks').
 function idbPut(k,v){try{db.transaction('disks','readwrite').objectStore('disks').put(v,k)}catch(e){}}
 function save(d){clearTimeout(saveT[d]);saveT[d]=setTimeout(()=>{if(db)idbPut(d,[...disks[d]].map(([n,f])=>({n,d:f.data,a:f.attr})))},300);renderDisk()}
 async function loadDisks(){let seeded=false;
-try{db=await idbOpen();for(let d=0;d<DRV.length;d++){const v=await idbGet(d);if(v)disks[d]=new Map(v.map(f=>[f.n,{data:new Uint8Array(f.d),attr:f.a||{}}]))}seeded=(await idbGet('seeded'))===3}catch(e){db=null}
-if(!seeded){seed();if(db)idbPut('seeded',3)}
+try{db=await idbOpen();for(let d=0;d<DRV.length;d++){const v=await idbGet(d);if(v)disks[d]=new Map(v.map(f=>[f.n,{data:new Uint8Array(f.d),attr:f.a||{}}]))}seeded=(await idbGet('seeded'))===4}catch(e){db=null}
+if(!seeded){seed();if(db)idbPut('seeded',4)}
 renderDisk()}
 // ===== ファイル名 =====
 const SPECIAL=['CI','CO','TI','TO','VI','VO','LP','BB','HP','HR'];
@@ -223,7 +223,7 @@ if(r.errors.length){r.errors.slice(0,8).forEach(e=>sayln('LINE '+e.line+': '+enM
 const lo=[...r.bytes.keys()];const entry=r.start!==null?r.start:(lo.length?Math.min(...lo):0);
 const e=putFile({dev:p.dev,key:p.name+'.HEX'},new TextEncoder().encode(env.toHex(r.bytes,entry).replace(/\n/g,'\r\n')));if(e)throw emsg(e);
 sayln('ASSEMBLY COMPLETE, NO ERRORS. '+r.bytes.size+' BYTES, START '+H(entry,4)+'H');sayln('WROTE '+DRV[p.dev].label+p.name+'.HEX AND .LST')},
-PLM80(a){if(!a[0])throw emsg(23);if(typeof PLM80==='undefined')throw'PL/M-80 COMPILER NOT LOADED';const p=needPath(a[0]);const f=getFile(p);if(!f)throw emsg(13)+' ('+fullName(p)+')';
+PLM80(a){if(!a[0])throw'USAGE: PLM80 file.PLM   (EXAMPLE: PLM80 SIEVE.PLM)';if(typeof PLM80==='undefined')throw'PL/M-80 COMPILER NOT LOADED';const p=needPath(a[0]);const f=getFile(p);if(!f)throw emsg(13)+' ('+fullName(p)+')';
 const base=p.name;if(!p.ext)throw'SOURCE FILE NEEDS AN EXTENSION, E.G. '+p.name+'.PLM';
 sayln('ISIS-II PL/M-80 COMPILER (ORIGINAL IMPLEMENTATION)');
 const srcTxt=txt(f);const c=PLM80.compile(srcTxt);let r=null;
@@ -244,6 +244,7 @@ if(a[0]){const p=needPath(a[0]);const f=getFile(p);if(!f)throw emsg(13);const r=
 wr(0xf7e0,entry&255);wr(0xf7e1,entry>>8);wr(0xf7e2,0x80);wr(0xf7e3,0xf7);wr(0xf7f2,0);
 ci.line='';ci.pos=0;sayln('MONITOR.  P='+H(entry,4)+'   G = RUN,  G 0 = BACK TO ISIS');cpu.sp=0xf7b0;cpu.pc=sym.get('WSTART');state='prog';env.status('ISIS-II: DEBUG（モニタ）')}};
 function runCommand(line){const t=toks(line);if(!t.length)return;const cmd=t[0];
+const bc=/^:F[0-9]:(PLM80|ASM)$/.exec(cmd);if(bc){CMDS[bc[1]](t.slice(1));return}
 if(CMDS[cmd]){CMDS[cmd](t.slice(1));return}
 const p=parsePath(cmd);if(p.err||p.special)throw emsg(p.err||18)+' ('+cmd+')';
 let f=getFile(p);if(!f)throw emsg(13)+' ('+fullName(p)+')';
@@ -275,6 +276,7 @@ function seed(){const put=(k,data,attr)=>{const p={dev:0,key:k};disks[0].delete(
 for(const[k,s]of Object.entries(ISIS_FILES)){const enc=new TextEncoder().encode(s.replace(/\r?\n/g,'\r\n'));put(k,enc);
 if(k.endsWith('.ASM')){const r=Asm8080.assemble(s);if(!r.errors.length){const nm=k.slice(0,-4);put(nm,makeObj(r.bytes,r.start,nm))}}
 if(k.endsWith('.PLM')&&typeof PLM80!=='undefined'){const c=PLM80.compile(s);if(!c.errors.length){const r=Asm8080.assemble(c.asm);if(!r.errors.length){const nm=k.slice(0,-4);put(nm,makeObj(r.bytes,r.start,nm))}}}}
+for(const tn of ['PLM80','ASM']){const ts='\tORG\t3680H\nSTART:\tMVI\tC,4\n\tLXI\tD,BLK\n\tCALL\t40H\n\tMVI\tC,9\n\tLXI\tD,BLK2\n\tCALL\t40H\nBLK:\tDW\t0,MSG,MLEN,ST\nBLK2:\tDW\tST\nST:\tDW\t0\nMSG:\tDB\t\''+tn+' IS BUILT INTO THIS CLI. USAGE: '+tn+' file.'+(tn==='ASM'?'ASM':'PLM')+'\',13,10\nMLEN\tEQU\t$-MSG\n\tEND\tSTART\n';const r=Asm8080.assemble(ts);if(!r.errors.length)put(tn,makeObj(r.bytes,r.start,tn),{W:1})}
 save(0)}
 bindUI();loadDisks();
 return{boot,syscall,cliTick,exitProg,abort,get state(){return state},set state(v){state=v},runAt(entry){startProg(entry,'\r\n',0)},checkAbort(){const i=kbd.indexOf(3);if(state==='prog'&&i>=0){kbd.splice(i,1);say('^C');abort()}},pollLine,parsePath,disks,makeObj,parseObj}}
