@@ -625,8 +625,8 @@ function importImage(d,data){const D=DRV[d];for(let t=0;t<D.tracks;t++){const k=
 function b64(s){const b=atob(s);const u=new Uint8Array(b.length);for(let i=0;i<b.length;i++)u[i]=b.charCodeAt(i);return u}
 async function inflate(u){const ds=new DecompressionStream('deflate-raw');const r=new Response(new Blob([u]).stream().pipeThrough(ds));return new Uint8Array(await r.arrayBuffer())}
 let archive=null;
-async function getArchive(){if(archive)return archive;const raw=await inflate(b64(CPM_BLOB));archive=new Map();let p=0;const dv=new DataView(raw.buffer);
-while(p<raw.length){const nl=raw[p++];const name=String.fromCharCode(...raw.subarray(p,p+nl));p+=nl;const len=dv.getUint32(p,true);p+=4;archive.set(name,raw.slice(p,p+len));p+=len}return archive}
+async function getArchive(){if(archive)return archive;const m=new Map();for(const B of [CPM_BLOB,typeof CPM_BLOB2!=='undefined'?CPM_BLOB2:'']){if(!B)continue;const raw=await inflate(b64(B));let p=0;const dv=new DataView(raw.buffer);
+while(p<raw.length){const nl=raw[p++];const name=String.fromCharCode(...raw.subarray(p,p+nl));p+=nl;const len=dv.getUint32(p,true);p+=4;m.set(name,raw.slice(p,p+len));p+=len}}archive=m;return archive}
 async function writeSystem(){const ar=await getArchive();const sys=ar.get('CCPBDOS.SYS');
 const bios=Asm8080.assemble(CPM_SRC['BIOS.ASM']);if(bios.errors.length){console.error('BIOS',bios.errors);return}
 const end=bios.sym.get('BIOSEND');const img=new Uint8Array(end-0xC000);img.set(sys.subarray(0,0x1600));for(const[a,v]of bios.bytes)if(a<end)img[a-0xC000]=v;
@@ -634,11 +634,11 @@ const nrec=Math.ceil(img.length/REC);const boot=Asm8080.assemble(CPM_SRC['BOOT.A
 const rec0=new Uint8Array(REC);for(const[a,v]of boot.bytes)rec0[a-0x80]=v;writeRec(2,0,0,rec0);
 for(let i=0;i<nrec;i++){const r=new Uint8Array(REC);r.set(img.subarray(i*REC,i*REC+REC));writeRec(2,0,1+i,r)}}
 const txt=s=>new TextEncoder().encode(s.replace(/\r?\n/g,'\r\n')+'\x1a');
-async function seedFiles(){const ar=await getArchive();for(const[n,data]of ar)if(n!=='CCPBDOS.SYS')writeFile(2,0,n,data);
+async function seedFiles(newOnly){const ar=await getArchive();for(const[n,data]of ar)if(n!=='CCPBDOS.SYS'&&!(newOnly&&findEnts(2,0,n).length))writeFile(2,0,n,data);if(newOnly)return;
 for(const[n,s]of Object.entries(CPM_SRC))writeFile(2,0,n,txt(s));writeFile(2,0,'MON.COM',new Uint8Array([0xC3,0x00,0xF8]))}
 // ===== 起動時 =====
 async function init(){try{db=await idbOpen();for(const[k,v]of await idbAll())tracks.set(k,new Uint8Array(v))}catch(e){db=null}
-try{await writeSystem();if((await metaGet('seeded'))!==1){await seedFiles();metaPut('seeded',1)}}catch(e){console.error(e);msg('CP/M のシステムを用意できませんでした: '+e.message)}
+try{await writeSystem();const sv=await metaGet('seeded');if(sv!==2){await seedFiles(sv===1);metaPut('seeded',2)}}catch(e){console.error(e);msg('CP/M のシステムを用意できませんでした: '+e.message)}
 refresh()}
 // ===== 画面 =====
 const $=i=>typeof document!=='undefined'?document.getElementById(i):null;
