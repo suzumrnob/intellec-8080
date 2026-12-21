@@ -20,8 +20,8 @@ function idbGet(k){return new Promise(res=>{try{const q=db.transaction('disks').
 function idbPut(k,v){try{db.transaction('disks','readwrite').objectStore('disks').put(v,k)}catch(e){}}
 function save(d){clearTimeout(saveT[d]);saveT[d]=setTimeout(()=>{if(db)idbPut(d,[...disks[d]].map(([n,f])=>({n,d:f.data,a:f.attr})))},300);renderDisk()}
 async function loadDisks(){let seeded=false;
-try{db=await idbOpen();for(let d=0;d<DRV.length;d++){const v=await idbGet(d);if(v)disks[d]=new Map(v.map(f=>[f.n,{data:new Uint8Array(f.d),attr:f.a||{}}]))}seeded=(await idbGet('seeded'))===2}catch(e){db=null}
-if(!seeded){seed();if(db)idbPut('seeded',2)}
+try{db=await idbOpen();for(let d=0;d<DRV.length;d++){const v=await idbGet(d);if(v)disks[d]=new Map(v.map(f=>[f.n,{data:new Uint8Array(f.d),attr:f.a||{}}]))}seeded=(await idbGet('seeded'))===3}catch(e){db=null}
+if(!seeded){seed();if(db)idbPut('seeded',3)}
 renderDisk()}
 // ===== ファイル名 =====
 const SPECIAL=['CI','CO','TI','TO','VI','VO','LP','BB','HP','HR'];
@@ -302,6 +302,13 @@ PL/M-80:
 -PLM80 WC.PLM
 -WC README.TXT
 -TYPE PHELLO.LST        (SOURCE, ERRORS AND GENERATED 8080 CODE)
+
+BASIC INTERPRETER (WRITTEN IN PL/M-80):
+-BASIC                  (START BASIC. BYE RETURNS TO ISIS)
+-BASIC GUESS.BAS        (LOAD AND RUN A PROGRAM)
+SAMPLES: GUESS PRIMES KUKU HANOI LUNAR STRING TREK (.BAS)
+IN BASIC: LOAD "PRIMES" / RUN / LIST / SAVE "MYPROG" / NEW
+ESC STOPS A RUNNING BASIC PROGRAM.
 `,
 "HELLO.ASM":`; HELLO: PRINT A MESSAGE WITH AN ISIS-II SYSTEM CALL
 ; CALL 0040H WITH C=FUNCTION NUMBER, DE=PARAMETER BLOCK
@@ -607,4 +614,1439 @@ CALL PRINT$NUM(CHARS);
 CALL PUTS(.(CR, LF), 2);
 CALL EXIT;
 END WC;
+`,
+"BASIC.PLM":`/* BASIC: A SMALL INTEGER BASIC INTERPRETER WITH STRINGS FOR ISIS-II
+ORIGINAL IMPLEMENTATION, WRITTEN IN PL/M-80.
+COMPILE:  PLM80 BASIC.PLM
+RUN:      BASIC            (OR  BASIC GUESS.BAS  TO LOAD AND RUN)
+COMMANDS: RUN LIST NEW SAVE "F" LOAD "F" BYE.  ESC STOPS A PROGRAM. */
+BASIC: DO;
+DECLARE CR LITERALLY '0DH', LF LITERALLY '0AH', ESC LITERALLY '1BH';
+DECLARE TRUE LITERALLY '0FFH', FALSE LITERALLY '0', FOREVER LITERALLY 'WHILE 1';
+DECLARE ATOP LITERALLY '0F000H';\t/* TOP OF FREE MEMORY */
+DECLARE SMAX LITERALLY '80';\t\t/* LONGEST STRING VARIABLE */
+
+/* TOKENS (KEYWORDS ARE STORED AS ONE BYTE) */
+DECLARE TPRINT LITERALLY '80H', TINPUT LITERALLY '81H', TLET LITERALLY '82H',
+\tTIF LITERALLY '83H', TTHEN LITERALLY '84H', TGOTO LITERALLY '85H',
+\tTGOSUB LITERALLY '86H', TRETURN LITERALLY '87H', TFOR LITERALLY '88H',
+\tTTO LITERALLY '89H', TSTEP LITERALLY '8AH', TNEXT LITERALLY '8BH',
+\tTEND LITERALLY '8CH', TSTOP LITERALLY '8DH', TREM LITERALLY '8EH',
+\tTRUN LITERALLY '8FH', TLIST LITERALLY '90H', TNEW LITERALLY '91H',
+\tTBYE LITERALLY '92H', TSAVE LITERALLY '93H', TLOAD LITERALLY '94H',
+\tTPOKE LITERALLY '95H', TRND LITERALLY '96H', TABS LITERALLY '97H',
+\tTSGN LITERALLY '98H', TPEEK LITERALLY '99H', TFRE LITERALLY '9AH',
+\tTLEN LITERALLY '9BH', TASC LITERALLY '9CH', TVAL LITERALLY '9DH',
+\tTCHR LITERALLY '9EH', TSTR LITERALLY '9FH', TLEFT LITERALLY '0A0H',
+\tTRIGHT LITERALLY '0A1H', TMID LITERALLY '0A2H', TAND LITERALLY '0A3H',
+\tTOR LITERALLY '0A4H', TNOT LITERALLY '0A5H', TMOD LITERALLY '0A6H',
+\tTTAB LITERALLY '0A7H';
+DECLARE KW(*) BYTE DATA ('PRINT',0,'INPUT',0,'LET',0,'IF',0,'THEN',0,
+\t'GOTO',0,'GOSUB',0,'RETURN',0,'FOR',0,'TO',0,'STEP',0,'NEXT',0,
+\t'END',0,'STOP',0,'REM',0,'RUN',0,'LIST',0,'NEW',0,'BYE',0,'SAVE',0,
+\t'LOAD',0,'POKE',0,'RND',0,'ABS',0,'SGN',0,'PEEK',0,'FRE',0,'LEN',0,
+\t'ASC',0,'VAL',0,'CHR$',0,'STR$',0,'LEFT$',0,'RIGHT$',0,'MID$',0,
+\t'AND',0,'OR',0,'NOT',0,'MOD',0,'TAB',0,0);
+DECLARE ERRMSG(*) BYTE DATA ('SYNTAX ERROR',0,'UNDEFINED LINE',0,
+\t'RETURN WITHOUT GOSUB',0,'NEXT WITHOUT FOR',0,'DIVISION BY ZERO',0,
+\t'OUT OF MEMORY',0,'TOO MANY GOSUB/FOR',0,'STRING TOO LONG',0,
+\t'BAD SUBSCRIPT',0,'TYPE MISMATCH',0,'FILE ERROR ',0,'BREAK',0,
+\t'OUT OF STRING SPACE',0);
+/* OPERATOR PRECEDENCE: OR AND = <> < > <= >= + - * / MOD */
+DECLARE PREC(*) BYTE DATA (1,2,4,4,4,4,4,4,5,5,6,6,6);
+
+/* ISIS-II SYSTEM CALLS */
+OPEN: PROCEDURE (AFTP, NAMEP, ACCESS, ECHO, STATP) EXTERNAL;
+\tDECLARE (AFTP, NAMEP, ACCESS, ECHO, STATP) ADDRESS;
+END OPEN;
+READ: PROCEDURE (AFT, BUF, CNT, ACTP, STATP) EXTERNAL;
+\tDECLARE (AFT, BUF, CNT, ACTP, STATP) ADDRESS;
+END READ;
+WRITE: PROCEDURE (AFT, BUF, CNT, STATP) EXTERNAL;
+\tDECLARE (AFT, BUF, CNT, STATP) ADDRESS;
+END WRITE;
+CLOSE: PROCEDURE (AFT, STATP) EXTERNAL;
+\tDECLARE (AFT, STATP) ADDRESS;
+END CLOSE;
+EXIT: PROCEDURE EXTERNAL;
+END EXIT;
+
+DECLARE (TP, CURLN, PSTART, PEND, STK0, SSP, SEED, ERRNUM, I) ADDRESS;
+DECLARE CH BASED TP BYTE, LNUM BASED CURLN ADDRESS, LREC BASED CURLN BYTE;
+DECLARE (COL, STOPF, JUMPED, OUTF, FOPEN, FERR, OPLEN, CB) BYTE;
+DECLARE VARS(26) ADDRESS, SVARS(2106) BYTE, SBUF(600) BYTE;
+DECLARE LBUF(130) BYTE, TBUF(130) BYTE, NSB(8) BYTE;
+DECLARE GSP BYTE, GTP(16) ADDRESS, GLN(16) ADDRESS;
+DECLARE FSP BYTE, FVAR(8) BYTE, FLIM(8) ADDRESS, FSTEP(8) ADDRESS,
+\tFTP(8) ADDRESS, FLN(8) ADDRESS;
+DECLARE (AFT, STATUS, ACTUAL, FBN) ADDRESS, FBUF(128) BYTE, FNAME(20) BYTE;
+DECLARE STKA(1024) BYTE, KQ(32) BYTE, (KQH, KQT) BYTE;
+DECLARE WARM LABEL;
+
+/* ===== OUTPUT ===== */
+FFLUSH: PROCEDURE;
+\tIF FBN > 0 THEN
+\tDO;
+\t\tCALL WRITE(AFT, .FBUF, FBN, .STATUS);
+\t\tIF STATUS <> 0 THEN FERR = TRUE;
+\t\tFBN = 0;
+\tEND;
+END FFLUSH;
+
+PUTC: PROCEDURE (C);
+\tDECLARE C BYTE;
+\tIF OUTF THEN
+\tDO;
+\t\tFBUF(FBN) = C;
+\t\tFBN = FBN + 1;
+\t\tIF FBN = 128 THEN CALL FFLUSH;
+\t\tRETURN;
+\tEND;
+\tOUTPUT(0F6H) = C;
+\tIF C = CR THEN COL = 0;
+\tELSE IF C = 8 THEN
+\tDO;
+\t\tIF COL > 0 THEN COL = COL - 1;
+\tEND;
+\tELSE IF C >= ' ' THEN COL = COL + 1;
+END PUTC;
+
+CRLF: PROCEDURE;
+\tCALL PUTC(CR);
+\tCALL PUTC(LF);
+END CRLF;
+
+PUTS: PROCEDURE (P);
+\tDECLARE P ADDRESS, C BASED P BYTE;
+\tDO WHILE C <> 0;
+\t\tCALL PUTC(C);
+\t\tP = P + 1;
+\tEND;
+END PUTS;
+
+/* SIGNED NUMBER TO STRING: D -> LENGTH BYTE, THEN DIGITS */
+NUMSTR: PROCEDURE (N, D);
+\tDECLARE (N, D) ADDRESS, S BASED D BYTE, (K, L, NEG) BYTE, B(6) BYTE;
+\tNEG = N >= 8000H;
+\tIF NEG THEN N = -N;
+\tK = 0;
+\tDO WHILE K = 0 OR N <> 0;
+\t\tB(K) = N MOD 10 + '0';
+\t\tK = K + 1;
+\t\tN = N / 10;
+\tEND;
+\tL = 0;
+\tIF NEG THEN
+\tDO;
+\t\tL = 1;
+\t\tS(1) = '-';
+\tEND;
+\tDO WHILE K > 0;
+\t\tK = K - 1;
+\t\tL = L + 1;
+\t\tS(L) = B(K);
+\tEND;
+\tS(0) = L;
+END NUMSTR;
+
+PUTSTR: PROCEDURE (P);
+\tDECLARE P ADDRESS, S BASED P BYTE, K BYTE;
+\tK = 1;
+\tDO WHILE K <= S(0);
+\t\tCALL PUTC(S(K));
+\t\tK = K + 1;
+\tEND;
+END PUTSTR;
+
+PUTNUM: PROCEDURE (N);
+\tDECLARE N ADDRESS;
+\tCALL NUMSTR(N, .NSB);
+\tCALL PUTSTR(.NSB);
+END PUTNUM;
+
+/* ===== ERRORS: PRINT MESSAGE AND GO BACK TO THE PROMPT ===== */
+ERROR: PROCEDURE (E);
+\tDECLARE (E, K) BYTE, P ADDRESS, C BASED P BYTE;
+\tOUTF = FALSE;
+\tK = E;
+\tP = .ERRMSG;
+\tDO WHILE E > 0;
+\t\tDO WHILE C <> 0;
+\t\t\tP = P + 1;
+\t\tEND;
+\t\tP = P + 1;
+\t\tE = E - 1;
+\tEND;
+\tIF COL <> 0 THEN CALL CRLF;
+\tIF K <> 11 THEN CALL PUTC('?');
+\tCALL PUTS(P);
+\tIF K = 10 THEN CALL PUTNUM(ERRNUM);
+\tIF CURLN <> 0 THEN
+\tDO;
+\t\tCALL PUTS(.(' IN ', 0));
+\t\tCALL PUTNUM(LNUM);
+\tEND;
+\tCALL CRLF;
+\tGO TO WARM;
+END ERROR;
+
+/* ===== KEYBOARD (CONSOLE PORTS F6H/F7H) ===== */
+/* KEYS TYPED WHILE A PROGRAM RUNS ARE KEPT IN KQ (EXCEPT ESC) */
+GETC: PROCEDURE BYTE;
+\tDECLARE C BYTE;
+\tIF KQH <> KQT THEN
+\tDO;
+\t\tC = KQ(KQT);
+\t\tKQT = (KQT + 1) AND 31;
+\t\tRETURN C;
+\tEND;
+\tDO WHILE (INPUT(0F7H) AND 2) = 0;
+\t\tSEED = SEED + 1;
+\tEND;
+\tRETURN INPUT(0F6H) AND 7FH;
+END GETC;
+
+CHKBRK: PROCEDURE;
+\tDECLARE C BYTE;
+\tIF ((KQH + 1) AND 31) = KQT THEN RETURN;
+\tIF (INPUT(0F7H) AND 2) <> 0 THEN
+\tDO;
+\t\tC = INPUT(0F6H) AND 7FH;
+\t\tIF C = ESC THEN
+\t\tDO;
+\t\t\tKQT = KQH;
+\t\t\tCALL ERROR(11);
+\t\tEND;
+\t\tKQ(KQH) = C;
+\t\tKQH = (KQH + 1) AND 31;
+\tEND;
+END CHKBRK;
+
+/* READ ONE LINE INTO LBUF, ENDED BY CR */
+GETLINE: PROCEDURE;
+\tDECLARE (C, N) BYTE;
+\tN = 0;
+\tDO FOREVER;
+\t\tC = GETC;
+\t\tIF C = CR THEN
+\t\tDO;
+\t\t\tLBUF(N) = CR;
+\t\t\tCALL CRLF;
+\t\t\tRETURN;
+\t\tEND;
+\t\tIF C = 8 OR C = 7FH THEN
+\t\tDO;
+\t\t\tIF N > 0 THEN
+\t\t\tDO;
+\t\t\t\tN = N - 1;
+\t\t\t\tCALL PUTC(8);
+\t\t\t\tCALL PUTC(' ');
+\t\t\t\tCALL PUTC(8);
+\t\t\tEND;
+\t\tEND;
+\t\tELSE IF C = ESC THEN
+\t\tDO;
+\t\t\tIF CURLN <> 0 THEN CALL ERROR(11);
+\t\tEND;
+\t\tELSE IF C >= ' ' AND N < 120 THEN
+\t\tDO;
+\t\t\tIF C >= 'a' AND C <= 'z' THEN C = C - 20H;
+\t\t\tLBUF(N) = C;
+\t\t\tN = N + 1;
+\t\t\tCALL PUTC(C);
+\t\tEND;
+\tEND;
+END GETLINE;
+
+/* ===== TEXT SCANNING ===== */
+SKIPSP: PROCEDURE;
+\tDO WHILE CH = ' ';
+\t\tTP = TP + 1;
+\tEND;
+END SKIPSP;
+
+PEEKC: PROCEDURE BYTE;
+\tCALL SKIPSP;
+\tRETURN CH;
+END PEEKC;
+
+ACCEPT: PROCEDURE (C) BYTE;
+\tDECLARE C BYTE;
+\tIF PEEKC = C THEN
+\tDO;
+\t\tTP = TP + 1;
+\t\tRETURN TRUE;
+\tEND;
+\tRETURN FALSE;
+END ACCEPT;
+
+EXPECT: PROCEDURE (C);
+\tDECLARE C BYTE;
+\tIF NOT ACCEPT(C) THEN CALL ERROR(0);
+END EXPECT;
+
+ISDIGIT: PROCEDURE (C) BYTE;
+\tDECLARE C BYTE;
+\tRETURN C >= '0' AND C <= '9';
+END ISDIGIT;
+
+ISALPHA: PROCEDURE (C) BYTE;
+\tDECLARE C BYTE;
+\tRETURN C >= 'A' AND C <= 'Z';
+END ISALPHA;
+
+GETNUM: PROCEDURE ADDRESS;
+\tDECLARE N ADDRESS;
+\tN = 0;
+\tDO WHILE ISDIGIT(CH);
+\t\tN = N * 10 + (CH - '0');
+\t\tTP = TP + 1;
+\tEND;
+\tRETURN N;
+END GETNUM;
+
+/* ===== STRINGS (LENGTH BYTE + CHARACTERS) ===== */
+SALLOC: PROCEDURE (N) ADDRESS;
+\tDECLARE (N, D) ADDRESS;
+\tIF SSP + N + 1 > LENGTH(SBUF) THEN CALL ERROR(12);
+\tD = .SBUF(SSP);
+\tSSP = SSP + N + 1;
+\tRETURN D;
+END SALLOC;
+
+MKSTR: PROCEDURE (P, N) ADDRESS;
+\tDECLARE (P, N, D) ADDRESS, DB BASED D BYTE;
+\tIF N > 255 THEN N = 255;
+\tD = SALLOC(N);
+\tDB = LOW(N);
+\tCALL MOVE(N, P, D + 1);
+\tRETURN D;
+END MKSTR;
+
+SCAT: PROCEDURE (A, B) ADDRESS;
+\tDECLARE (A, B, D) ADDRESS, SA BASED A BYTE, SB BASED B BYTE, DB BASED D BYTE;
+\tIF DOUBLE(SA) + SB > 255 THEN CALL ERROR(7);
+\tD = SALLOC(DOUBLE(SA) + SB);
+\tDB = SA + SB;
+\tCALL MOVE(SA, A + 1, D + 1);
+\tCALL MOVE(SB, B + 1, D + 1 + SA);
+\tRETURN D;
+END SCAT;
+
+/* OP: 2 =, 3 <>, 4 <, 5 >, 6 <=, 7 >= */
+SCOMP: PROCEDURE (OP, A, B) ADDRESS;
+\tDECLARE OP BYTE, (A, B, K) ADDRESS, SA BASED A BYTE, SB BASED B BYTE, (R, T) BYTE;
+\tR = 1;
+\tK = 1;
+\tDO WHILE R = 1 AND K <= SA(0) AND K <= SB(0);
+\t\tIF SA(K) < SB(K) THEN R = 0;
+\t\tELSE IF SA(K) > SB(K) THEN R = 2;
+\t\tK = K + 1;
+\tEND;
+\tIF R = 1 THEN
+\tDO;
+\t\tIF SA(0) < SB(0) THEN R = 0;
+\t\tELSE IF SA(0) > SB(0) THEN R = 2;
+\tEND;
+\tDO CASE OP - 2;
+\t\tT = R = 1;
+\t\tT = R <> 1;
+\t\tT = R = 0;
+\t\tT = R = 2;
+\t\tT = R <> 2;
+\t\tT = R <> 0;
+\tEND;
+\tIF T THEN RETURN 0FFFFH;
+\tRETURN 0;
+END SCOMP;
+
+SVAL: PROCEDURE (P) ADDRESS;
+\tDECLARE (P, K, N) ADDRESS, S BASED P BYTE, NEG BYTE;
+\tK = 1;
+\tN = 0;
+\tNEG = FALSE;
+\tDO WHILE K <= S(0) AND S(K) = ' ';
+\t\tK = K + 1;
+\tEND;
+\tIF K <= S(0) AND S(K) = '-' THEN
+\tDO;
+\t\tNEG = TRUE;
+\t\tK = K + 1;
+\tEND;
+\tELSE IF K <= S(0) AND S(K) = '+' THEN K = K + 1;
+\tDO WHILE K <= S(0) AND ISDIGIT(S(K));
+\t\tN = N * 10 + (S(K) - '0');
+\t\tK = K + 1;
+\tEND;
+\tIF NEG THEN RETURN -N;
+\tRETURN N;
+END SVAL;
+
+SSET: PROCEDURE (V, S);
+\tDECLARE V BYTE, S ADDRESS, SB BASED S BYTE;
+\tIF SB > SMAX THEN CALL ERROR(7);
+\tCALL MOVE(SB + 1, S, .SVARS(V * 81));
+END SSET;
+
+ISSTR: PROCEDURE BYTE;
+\tDECLARE C BYTE;
+\tC = PEEKC;
+\tIF C = '"' THEN RETURN TRUE;
+\tIF ISALPHA(C) AND CH(1) = '$' THEN RETURN TRUE;
+\tRETURN C >= TCHR AND C <= TMID;
+END ISSTR;
+
+/* ===== NUMBERS (SIGNED 16-BIT) ===== */
+GETOP: PROCEDURE BYTE;
+\tDECLARE C BYTE;
+\tC = PEEKC;
+\tOPLEN = 1;
+\tIF C = TOR THEN RETURN 0;
+\tIF C = TAND THEN RETURN 1;
+\tIF C = '=' THEN RETURN 2;
+\tIF C = '<' THEN
+\tDO;
+\t\tIF CH(1) = '>' THEN
+\t\tDO;
+\t\t\tOPLEN = 2;
+\t\t\tRETURN 3;
+\t\tEND;
+\t\tIF CH(1) = '=' THEN
+\t\tDO;
+\t\t\tOPLEN = 2;
+\t\t\tRETURN 6;
+\t\tEND;
+\t\tRETURN 4;
+\tEND;
+\tIF C = '>' THEN
+\tDO;
+\t\tIF CH(1) = '=' THEN
+\t\tDO;
+\t\t\tOPLEN = 2;
+\t\t\tRETURN 7;
+\t\tEND;
+\t\tRETURN 5;
+\tEND;
+\tIF C = '+' THEN RETURN 8;
+\tIF C = '-' THEN RETURN 9;
+\tIF C = '*' THEN RETURN 10;
+\tIF C = '/' THEN RETURN 11;
+\tIF C = TMOD THEN RETURN 12;
+\tRETURN 0FFH;
+END GETOP;
+
+APPLY: PROCEDURE (OP, A, B) ADDRESS;
+\tDECLARE OP BYTE, (A, B, Q, X, Y) ADDRESS, S BYTE;
+\tIF OP = 0 THEN RETURN A OR B;
+\tIF OP = 1 THEN RETURN A AND B;
+\tIF OP = 8 THEN RETURN A + B;
+\tIF OP = 9 THEN RETURN A - B;
+\tIF OP = 10 THEN RETURN A * B;
+\tIF OP >= 11 THEN
+\tDO;
+\t\tIF B = 0 THEN CALL ERROR(4);
+\t\tS = 0;
+\t\tIF A >= 8000H THEN
+\t\tDO;
+\t\t\tA = -A;
+\t\t\tS = 1;
+\t\tEND;
+\t\tIF B >= 8000H THEN
+\t\tDO;
+\t\t\tB = -B;
+\t\t\tIF OP = 11 THEN S = S XOR 1;
+\t\tEND;
+\t\tIF OP = 11 THEN Q = A / B;
+\t\tELSE Q = A MOD B;
+\t\tIF S THEN Q = -Q;
+\t\tRETURN Q;
+\tEND;
+\tX = A XOR 8000H;
+\tY = B XOR 8000H;
+\tDO CASE OP - 2;
+\t\tS = X = Y;
+\t\tS = X <> Y;
+\t\tS = X < Y;
+\t\tS = X > Y;
+\t\tS = X <= Y;
+\t\tS = X >= Y;
+\tEND;
+\tIF S THEN RETURN 0FFFFH;
+\tRETURN 0;
+END APPLY;
+
+SLT: PROCEDURE (A, B) BYTE;
+\tDECLARE (A, B) ADDRESS;
+\tRETURN (A XOR 8000H) < (B XOR 8000H);
+END SLT;
+
+/* THE ARRAY @(I) USES THE FREE MEMORY AFTER THE PROGRAM */
+ARRADR: PROCEDURE (N) ADDRESS;
+\tDECLARE N ADDRESS;
+\tIF N >= (ATOP - PEND) / 2 THEN CALL ERROR(8);
+\tRETURN PEND + N + N;
+END ARRADR;
+
+/* ===== EXPRESSIONS: EVAL(0) GIVES A NUMBER, EVAL(1) A STRING ===== */
+EVAL: PROCEDURE (MODE) ADDRESS REENTRANT;
+\tDECLARE MODE BYTE;
+
+\tNARG: PROCEDURE ADDRESS REENTRANT;
+\t\tDECLARE N ADDRESS;
+\t\tCALL EXPECT('(');
+\t\tN = EVAL(0);
+\t\tCALL EXPECT(')');
+\t\tRETURN N;
+\tEND NARG;
+
+\tSTREXP: PROCEDURE ADDRESS REENTRANT;
+\t\tDECLARE (R, S) ADDRESS;
+
+\t\tSTERM: PROCEDURE ADDRESS REENTRANT;
+\t\t\tDECLARE C BYTE, (P, N, M, L, S) ADDRESS, SB BASED S BYTE;
+\t\t\tC = PEEKC;
+\t\t\tIF C = '"' THEN
+\t\t\tDO;
+\t\t\t\tTP = TP + 1;
+\t\t\t\tP = TP;
+\t\t\t\tDO WHILE CH <> '"' AND CH <> CR;
+\t\t\t\t\tTP = TP + 1;
+\t\t\t\tEND;
+\t\t\t\tN = TP - P;
+\t\t\t\tIF CH = '"' THEN TP = TP + 1;
+\t\t\t\tRETURN MKSTR(P, N);
+\t\t\tEND;
+\t\t\tIF ISALPHA(C) THEN
+\t\t\tDO;
+\t\t\t\tIF CH(1) <> '$' THEN CALL ERROR(9);
+\t\t\t\tTP = TP + 2;
+\t\t\t\tRETURN .SVARS((C - 'A') * 81);
+\t\t\tEND;
+\t\t\tIF C = TCHR THEN
+\t\t\tDO;
+\t\t\t\tTP = TP + 1;
+\t\t\t\tN = NARG;
+\t\t\t\tCB = LOW(N);
+\t\t\t\tRETURN MKSTR(.CB, 1);
+\t\t\tEND;
+\t\t\tIF C = TSTR THEN
+\t\t\tDO;
+\t\t\t\tTP = TP + 1;
+\t\t\t\tN = NARG;
+\t\t\t\tCALL NUMSTR(N, .NSB);
+\t\t\t\tRETURN MKSTR(.NSB(1), NSB(0));
+\t\t\tEND;
+\t\t\tIF C = TLEFT OR C = TRIGHT OR C = TMID THEN
+\t\t\tDO;
+\t\t\t\tTP = TP + 1;
+\t\t\t\tCALL EXPECT('(');
+\t\t\t\tS = STREXP;
+\t\t\t\tCALL EXPECT(',');
+\t\t\t\tN = EVAL(0);
+\t\t\t\tM = 255;
+\t\t\t\tIF C = TMID THEN
+\t\t\t\t\tIF ACCEPT(',') THEN M = EVAL(0);
+\t\t\t\tCALL EXPECT(')');
+\t\t\t\tL = SB;
+\t\t\t\tIF N >= 8000H THEN N = 0;
+\t\t\t\tIF M >= 8000H THEN M = 0;
+\t\t\t\tIF C = TLEFT THEN
+\t\t\t\tDO;
+\t\t\t\t\tIF N > L THEN N = L;
+\t\t\t\t\tRETURN MKSTR(S + 1, N);
+\t\t\t\tEND;
+\t\t\t\tIF C = TRIGHT THEN
+\t\t\t\tDO;
+\t\t\t\t\tIF N > L THEN N = L;
+\t\t\t\t\tRETURN MKSTR(S + 1 + L - N, N);
+\t\t\t\tEND;
+\t\t\t\tIF N = 0 THEN N = 1;
+\t\t\t\tIF N > L THEN RETURN MKSTR(S, 0);
+\t\t\t\tIF M > L - N + 1 THEN M = L - N + 1;
+\t\t\t\tRETURN MKSTR(S + N, M);
+\t\t\tEND;
+\t\t\tCALL ERROR(9);
+\t\t\tRETURN 0;
+\t\tEND STERM;
+
+\t\tR = STERM;
+\t\tDO WHILE PEEKC = '+';
+\t\t\tTP = TP + 1;
+\t\t\tS = STERM;
+\t\t\tR = SCAT(R, S);
+\t\tEND;
+\t\tRETURN R;
+\tEND STREXP;
+
+\tSARG: PROCEDURE ADDRESS REENTRANT;
+\t\tDECLARE S ADDRESS;
+\t\tCALL EXPECT('(');
+\t\tS = STREXP;
+\t\tCALL EXPECT(')');
+\t\tRETURN S;
+\tEND SARG;
+
+\tNUMX: PROCEDURE (MINP) ADDRESS REENTRANT;
+\t\tDECLARE MINP BYTE, (L, R) ADDRESS, (OP, P) BYTE;
+
+\t\tPRIM: PROCEDURE ADDRESS REENTRANT;
+\t\t\tDECLARE C BYTE, (N, S1, S2) ADDRESS, PB BASED N BYTE, SB BASED S1 BYTE, AW BASED N ADDRESS;
+\t\t\tC = PEEKC;
+\t\t\tIF C = '-' THEN
+\t\t\tDO;
+\t\t\t\tTP = TP + 1;
+\t\t\t\tRETURN -PRIM;
+\t\t\tEND;
+\t\t\tIF C = '+' THEN
+\t\t\tDO;
+\t\t\t\tTP = TP + 1;
+\t\t\t\tRETURN PRIM;
+\t\t\tEND;
+\t\t\tIF C = TNOT THEN
+\t\t\tDO;
+\t\t\t\tTP = TP + 1;
+\t\t\t\tN = NUMX(4);
+\t\t\t\tRETURN NOT N;
+\t\t\tEND;
+\t\t\tIF C = '(' THEN RETURN NARG;
+\t\t\tIF ISDIGIT(C) THEN RETURN GETNUM;
+\t\t\tIF ISSTR THEN
+\t\t\tDO;
+\t\t\t\tS1 = STREXP;
+\t\t\t\tC = GETOP;
+\t\t\t\tIF C < 2 OR C > 7 THEN CALL ERROR(9);
+\t\t\t\tTP = TP + OPLEN;
+\t\t\t\tS2 = STREXP;
+\t\t\t\tRETURN SCOMP(C, S1, S2);
+\t\t\tEND;
+\t\t\tIF ISALPHA(C) THEN
+\t\t\tDO;
+\t\t\t\tTP = TP + 1;
+\t\t\t\tRETURN VARS(C - 'A');
+\t\t\tEND;
+\t\t\tIF C = '@' THEN
+\t\t\tDO;
+\t\t\t\tTP = TP + 1;
+\t\t\t\tN = ARRADR(NARG);
+\t\t\t\tRETURN AW;
+\t\t\tEND;
+\t\t\tTP = TP + 1;
+\t\t\tIF C = TRND THEN
+\t\t\tDO;
+\t\t\t\tN = NARG;
+\t\t\t\tSEED = SEED * 25173 + 13849;
+\t\t\t\tIF N = 0 OR N >= 8000H THEN RETURN 0;
+\t\t\t\tRETURN ((SEED XOR SHR(SEED, 7)) AND 7FFFH) MOD N + 1;
+\t\t\tEND;
+\t\t\tIF C = TABS THEN
+\t\t\tDO;
+\t\t\t\tN = NARG;
+\t\t\t\tIF N >= 8000H THEN RETURN -N;
+\t\t\t\tRETURN N;
+\t\t\tEND;
+\t\t\tIF C = TSGN THEN
+\t\t\tDO;
+\t\t\t\tN = NARG;
+\t\t\t\tIF N = 0 THEN RETURN 0;
+\t\t\t\tIF N >= 8000H THEN RETURN 0FFFFH;
+\t\t\t\tRETURN 1;
+\t\t\tEND;
+\t\t\tIF C = TPEEK THEN
+\t\t\tDO;
+\t\t\t\tN = NARG;
+\t\t\t\tRETURN PB;
+\t\t\tEND;
+\t\t\tIF C = TFRE THEN
+\t\t\tDO;
+\t\t\t\tN = NARG;
+\t\t\t\tRETURN ATOP - PEND;
+\t\t\tEND;
+\t\t\tIF C = TLEN THEN
+\t\t\tDO;
+\t\t\t\tS1 = SARG;
+\t\t\t\tRETURN SB;
+\t\t\tEND;
+\t\t\tIF C = TASC THEN
+\t\t\tDO;
+\t\t\t\tS1 = SARG;
+\t\t\t\tIF SB = 0 THEN RETURN 0;
+\t\t\t\tRETURN SB(1);
+\t\t\tEND;
+\t\t\tIF C = TVAL THEN
+\t\t\tDO;
+\t\t\t\tS1 = SARG;
+\t\t\t\tRETURN SVAL(S1);
+\t\t\tEND;
+\t\t\tCALL ERROR(0);
+\t\t\tRETURN 0;
+\t\tEND PRIM;
+
+\t\tL = PRIM;
+\t\tDO FOREVER;
+\t\t\tOP = GETOP;
+\t\t\tIF OP = 0FFH THEN RETURN L;
+\t\t\tP = PREC(OP);
+\t\t\tIF P < MINP THEN RETURN L;
+\t\t\tTP = TP + OPLEN;
+\t\t\tR = NUMX(P + 1);
+\t\t\tL = APPLY(OP, L, R);
+\t\tEND;
+\tEND NUMX;
+
+\tIF MODE = 0 THEN RETURN NUMX(1);
+\tRETURN STREXP;
+END EVAL;
+
+/* ===== PROGRAM STORE: LINE NUMBER (2), RECORD LENGTH (1), TEXT ENDED BY CR ===== */
+FINDLN: PROCEDURE (N) ADDRESS;
+\tDECLARE (N, P) ADDRESS, W BASED P ADDRESS, R BASED P BYTE;
+\tP = PSTART;
+\tDO WHILE P < PEND;
+\t\tIF W >= N THEN RETURN P;
+\t\tP = P + R(2);
+\tEND;
+\tRETURN P;
+END FINDLN;
+
+CLEARV: PROCEDURE;
+\tDO I = 0 TO 25;
+\t\tVARS(I) = 0;
+\t\tSVARS(I * 81) = 0;
+\tEND;
+\tGSP = 0;
+\tFSP = 0;
+END CLEARV;
+
+STORELN: PROCEDURE (N, T);
+\tDECLARE (N, T, P, L, NEWLEN, SRCP, DSTP) ADDRESS;
+\tDECLARE W BASED P ADDRESS, R BASED P BYTE, TB BASED T BYTE;
+\tDECLARE SB BASED SRCP BYTE, DB BASED DSTP BYTE;
+\tGSP = 0;
+\tFSP = 0;
+\tP = FINDLN(N);
+\tIF P < PEND THEN
+\t\tIF W = N THEN
+\t\tDO;
+\t\t\tL = R(2);
+\t\t\tCALL MOVE(PEND - P - L, P + L, P);
+\t\t\tPEND = PEND - L;
+\t\tEND;
+\tIF TB = CR THEN RETURN;
+\tL = 0;
+\tDO WHILE TB(L) <> CR;
+\t\tL = L + 1;
+\tEND;
+\tNEWLEN = L + 4;
+\tIF PEND + NEWLEN + 256 > ATOP THEN CALL ERROR(5);
+\tSRCP = PEND;
+\tDSTP = PEND + NEWLEN;
+\tDO WHILE SRCP > P;
+\t\tSRCP = SRCP - 1;
+\t\tDSTP = DSTP - 1;
+\t\tDB = SB;
+\tEND;
+\tPEND = PEND + NEWLEN;
+\tW = N;
+\tR(2) = LOW(NEWLEN);
+\tCALL MOVE(L + 1, T, P + 3);
+END STORELN;
+
+/* LBUF -> TBUF: UPPER CASE AND KEYWORDS TO TOKENS */
+TOKENIZE: PROCEDURE;
+\tDECLARE (I, J, K, T, Q, RM, C, M) BYTE, P ADDRESS, KC BASED P BYTE;
+\tQ = FALSE;
+\tI = 0;
+\tDO WHILE LBUF(I) <> CR;
+\t\tIF LBUF(I) = '"' THEN Q = NOT Q;
+\t\tELSE IF NOT Q AND LBUF(I) >= 'a' AND LBUF(I) <= 'z' THEN LBUF(I) = LBUF(I) - 20H;
+\t\tI = I + 1;
+\tEND;
+\tI = 0;
+\tJ = 0;
+\tQ = FALSE;
+\tRM = FALSE;
+\tDO WHILE LBUF(I) <> CR;
+\t\tC = LBUF(I);
+\t\tIF Q OR RM OR C = '"' THEN
+\t\tDO;
+\t\t\tIF C = '"' THEN Q = NOT Q;
+\t\t\tTBUF(J) = C;
+\t\t\tJ = J + 1;
+\t\t\tI = I + 1;
+\t\t\tGO TO NEXTC;
+\t\tEND;
+\t\tIF C = '?' THEN
+\t\tDO;
+\t\t\tTBUF(J) = TPRINT;
+\t\t\tJ = J + 1;
+\t\t\tI = I + 1;
+\t\t\tGO TO NEXTC;
+\t\tEND;
+\t\tIF ISALPHA(C) THEN
+\t\tDO;
+\t\t\tP = .KW;
+\t\t\tT = 0;
+\t\t\tDO WHILE KC <> 0;
+\t\t\t\tM = TRUE;
+\t\t\t\tK = 0;
+\t\t\t\tDO WHILE KC(K) <> 0;
+\t\t\t\t\tIF KC(K) <> LBUF(I + K) THEN M = FALSE;
+\t\t\t\t\tK = K + 1;
+\t\t\t\tEND;
+\t\t\t\tIF M THEN
+\t\t\t\tDO;
+\t\t\t\t\tTBUF(J) = 80H + T;
+\t\t\t\t\tJ = J + 1;
+\t\t\t\t\tI = I + K;
+\t\t\t\t\tIF T = TREM - 80H THEN RM = TRUE;
+\t\t\t\t\tGO TO NEXTC;
+\t\t\t\tEND;
+\t\t\t\tP = P + K + 1;
+\t\t\t\tT = T + 1;
+\t\t\tEND;
+\t\tEND;
+\t\tTBUF(J) = C;
+\t\tJ = J + 1;
+\t\tI = I + 1;
+NEXTC: ;
+\tEND;
+\tTBUF(J) = CR;
+END TOKENIZE;
+
+/* STORE A NUMBERED LINE; RETURN FALSE IF THE LINE HAS NO NUMBER */
+ENTERPROG: PROCEDURE BYTE;
+\tDECLARE N ADDRESS;
+\tCALL TOKENIZE;
+\tTP = .TBUF;
+\tIF NOT ISDIGIT(PEEKC) THEN RETURN FALSE;
+\tN = GETNUM;
+\tIF N = 0 OR N > 32767 THEN CALL ERROR(0);
+\tCALL SKIPSP;
+\tCALL STORELN(N, TP);
+\tRETURN TRUE;
+END ENTERPROG;
+
+LISTFROM: PROCEDURE (N);
+\tDECLARE (N, P, Q) ADDRESS, W BASED P ADDRESS, R BASED P BYTE, C BASED Q BYTE, KC BASED Q BYTE;
+\tDECLARE T BYTE;
+\tP = FINDLN(N);
+\tDO WHILE P < PEND;
+\t\tIF NOT OUTF THEN CALL CHKBRK;
+\t\tCALL PUTNUM(W);
+\t\tCALL PUTC(' ');
+\t\tI = 3;
+\t\tDO WHILE R(I) <> CR;
+\t\t\tIF R(I) >= 80H THEN
+\t\t\tDO;
+\t\t\t\tT = R(I) - 80H;
+\t\t\t\tQ = .KW;
+\t\t\t\tDO WHILE T > 0;
+\t\t\t\t\tDO WHILE KC <> 0;
+\t\t\t\t\t\tQ = Q + 1;
+\t\t\t\t\tEND;
+\t\t\t\t\tQ = Q + 1;
+\t\t\t\t\tT = T - 1;
+\t\t\t\tEND;
+\t\t\t\tCALL PUTS(Q);
+\t\t\tEND;
+\t\t\tELSE CALL PUTC(R(I));
+\t\t\tI = I + 1;
+\t\tEND;
+\t\tCALL CRLF;
+\t\tP = P + R(2);
+\tEND;
+END LISTFROM;
+
+/* ===== FILES ===== */
+FILENAME: PROCEDURE;
+\tDECLARE P ADDRESS, S BASED P BYTE, (K, L, C, DOT) BYTE;
+\tP = EVAL(1);
+\tL = S(0);
+\tIF L > 14 THEN L = 14;
+\tDOT = FALSE;
+\tK = 0;
+\tDO WHILE K < L;
+\t\tC = S(K + 1);
+\t\tIF C >= 'a' AND C <= 'z' THEN C = C - 20H;
+\t\tIF C = '.' THEN DOT = TRUE;
+\t\tFNAME(K) = C;
+\t\tK = K + 1;
+\tEND;
+\tIF NOT DOT THEN
+\tDO;
+\t\tCALL MOVE(4, .('.BAS'), .FNAME(K));
+\t\tK = K + 4;
+\tEND;
+\tFNAME(K) = 0;
+END FILENAME;
+
+CHECKST: PROCEDURE;
+\tIF STATUS <> 0 THEN
+\tDO;
+\t\tERRNUM = STATUS;
+\t\tIF FOPEN THEN CALL CLOSE(AFT, .STATUS);
+\t\tFOPEN = FALSE;
+\t\tCALL ERROR(10);
+\tEND;
+END CHECKST;
+
+DOLOAD: PROCEDURE;
+\tDECLARE (K, N) ADDRESS, C BYTE;
+\tCALL OPEN(.AFT, .FNAME, 1, 0, .STATUS);
+\tCALL CHECKST;
+\tFOPEN = TRUE;
+\tPEND = PSTART;
+\tCALL CLEARV;
+\tN = 0;
+\tDO FOREVER;
+\t\tCALL READ(AFT, .FBUF, 128, .ACTUAL, .STATUS);
+\t\tCALL CHECKST;
+\t\tIF ACTUAL = 0 THEN GO TO EOFL;
+\t\tK = 0;
+\t\tDO WHILE K < ACTUAL;
+\t\t\tC = FBUF(K);
+\t\t\tIF C = LF THEN
+\t\t\tDO;
+\t\t\t\tLBUF(N) = CR;
+\t\t\t\tC = ENTERPROG;
+\t\t\t\tN = 0;
+\t\t\tEND;
+\t\t\tELSE IF C <> CR AND N < 120 THEN
+\t\t\tDO;
+\t\t\t\tLBUF(N) = C;
+\t\t\t\tN = N + 1;
+\t\t\tEND;
+\t\t\tK = K + 1;
+\t\tEND;
+\tEND;
+EOFL:
+\tIF N > 0 THEN
+\tDO;
+\t\tLBUF(N) = CR;
+\t\tC = ENTERPROG;
+\tEND;
+\tCALL CLOSE(AFT, .STATUS);
+\tFOPEN = FALSE;
+END DOLOAD;
+
+/* ===== STATEMENTS ===== */
+GOLINE: PROCEDURE (N);
+\tDECLARE (N, P) ADDRESS, W BASED P ADDRESS;
+\tP = FINDLN(N);
+\tIF P >= PEND THEN CALL ERROR(1);
+\tIF W <> N THEN CALL ERROR(1);
+\tCURLN = P;
+\tTP = P + 3;
+\tJUMPED = TRUE;
+END GOLINE;
+
+SPRINT: PROCEDURE;
+\tDECLARE (C, NL) BYTE, (N, Q) ADDRESS;
+\tNL = TRUE;
+\tDO FOREVER;
+\t\tC = PEEKC;
+\t\tIF C = ':' OR C = CR THEN GO TO DONE;
+\t\tNL = TRUE;
+\t\tIF C = ';' THEN
+\t\tDO;
+\t\t\tTP = TP + 1;
+\t\t\tNL = FALSE;
+\t\tEND;
+\t\tELSE IF C = ',' THEN
+\t\tDO;
+\t\t\tTP = TP + 1;
+\t\t\tNL = FALSE;
+\t\t\tCALL PUTC(' ');
+\t\t\tDO WHILE (COL AND 7) <> 0;
+\t\t\t\tCALL PUTC(' ');
+\t\t\tEND;
+\t\tEND;
+\t\tELSE IF C = TTAB THEN
+\t\tDO;
+\t\t\tTP = TP + 1;
+\t\t\tCALL EXPECT('(');
+\t\t\tN = EVAL(0);
+\t\t\tCALL EXPECT(')');
+\t\t\tDO WHILE COL < N AND COL < 79;
+\t\t\t\tCALL PUTC(' ');
+\t\t\tEND;
+\t\t\tNL = FALSE;
+\t\tEND;
+\t\tELSE
+\t\tDO;
+\t\t\tIF ISSTR THEN
+\t\t\tDO;
+\t\t\t\tQ = TP;
+\t\t\t\tN = EVAL(1);
+\t\t\t\tC = GETOP;
+\t\t\t\tIF C < 2 OR C > 7 THEN
+\t\t\t\tDO;
+\t\t\t\t\tCALL PUTSTR(N);
+\t\t\t\t\tGO TO NEXTI;
+\t\t\t\tEND;
+\t\t\t\tTP = Q;
+\t\t\t\tSSP = 0;
+\t\t\tEND;
+\t\t\tN = EVAL(0);
+\t\t\tIF N < 8000H THEN CALL PUTC(' ');
+\t\t\tCALL PUTNUM(N);
+\t\t\tCALL PUTC(' ');
+\t\tEND;
+NEXTI: ;
+\tEND;
+DONE:
+\tIF NL THEN CALL CRLF;
+END SPRINT;
+
+SINPUT: PROCEDURE;
+\tDECLARE (C, V, ISS, K) BYTE, (P, S) ADDRESS, PC BASED P BYTE, SB BASED S BYTE;
+\tIF PEEKC = '"' THEN
+\tDO;
+\t\tCALL PUTSTR(EVAL(1));
+\t\tIF NOT ACCEPT(';') THEN CALL EXPECT(',');
+\tEND;
+\tDO FOREVER;
+\t\tC = PEEKC;
+\t\tIF NOT ISALPHA(C) THEN CALL ERROR(0);
+\t\tTP = TP + 1;
+\t\tV = C - 'A';
+\t\tISS = FALSE;
+\t\tIF CH = '$' THEN
+\t\tDO;
+\t\t\tISS = TRUE;
+\t\t\tTP = TP + 1;
+\t\tEND;
+AGAIN:
+\t\tCALL PUTS(.('? ', 0));
+\t\tCALL GETLINE;
+\t\tK = 0;
+\t\tDO WHILE LBUF(K) <> CR;
+\t\t\tK = K + 1;
+\t\tEND;
+\t\tIF ISS THEN
+\t\tDO;
+\t\t\tIF K > SMAX THEN K = SMAX;
+\t\t\tCALL SSET(V, MKSTR(.LBUF, K));
+\t\tEND;
+\t\tELSE
+\t\tDO;
+\t\t\tP = .LBUF;
+\t\t\tDO WHILE PC = ' ';
+\t\t\t\tP = P + 1;
+\t\t\tEND;
+\t\t\tIF NOT (ISDIGIT(PC) OR PC = '-' OR PC = '+') THEN
+\t\t\tDO;
+\t\t\t\tCALL PUTS(.('?REDO', CR, LF, 0));
+\t\t\t\tGO TO AGAIN;
+\t\t\tEND;
+\t\t\tVARS(V) = SVAL(MKSTR(.LBUF, K));
+\t\tEND;
+\t\tIF NOT ACCEPT(',') THEN RETURN;
+\tEND;
+END SINPUT;
+
+SLET: PROCEDURE;
+\tDECLARE C BYTE, A ADDRESS, AW BASED A ADDRESS;
+\tC = PEEKC;
+\tIF ISALPHA(C) THEN
+\tDO;
+\t\tTP = TP + 1;
+\t\tIF CH = '$' THEN
+\t\tDO;
+\t\t\tTP = TP + 1;
+\t\t\tCALL EXPECT('=');
+\t\t\tCALL SSET(C - 'A', EVAL(1));
+\t\t\tRETURN;
+\t\tEND;
+\t\tCALL EXPECT('=');
+\t\tVARS(C - 'A') = EVAL(0);
+\t\tRETURN;
+\tEND;
+\tIF C = '@' THEN
+\tDO;
+\t\tTP = TP + 1;
+\t\tCALL EXPECT('(');
+\t\tA = EVAL(0);
+\t\tCALL EXPECT(')');
+\t\tA = ARRADR(A);
+\t\tCALL EXPECT('=');
+\t\tAW = EVAL(0);
+\t\tRETURN;
+\tEND;
+\tCALL ERROR(0);
+END SLET;
+
+SIF: PROCEDURE;
+\tDECLARE N ADDRESS;
+\tN = EVAL(0);
+\tIF PEEKC = TTHEN THEN TP = TP + 1;
+\tELSE IF CH <> TGOTO THEN CALL ERROR(0);
+\tJUMPED = TRUE;
+\tIF N = 0 THEN
+\tDO;
+\t\tDO WHILE CH <> CR;
+\t\t\tTP = TP + 1;
+\t\tEND;
+\t\tRETURN;
+\tEND;
+\tIF ISDIGIT(PEEKC) THEN CALL GOLINE(GETNUM);
+END SIF;
+
+SGOSUB: PROCEDURE;
+\tDECLARE N ADDRESS;
+\tN = EVAL(0);
+\tIF GSP >= 16 THEN CALL ERROR(6);
+\tGTP(GSP) = TP;
+\tGLN(GSP) = CURLN;
+\tGSP = GSP + 1;
+\tCALL GOLINE(N);
+END SGOSUB;
+
+SRETURN: PROCEDURE;
+\tIF GSP = 0 THEN CALL ERROR(2);
+\tGSP = GSP - 1;
+\tTP = GTP(GSP);
+\tCURLN = GLN(GSP);
+\tJUMPED = TRUE;
+END SRETURN;
+
+SFOR: PROCEDURE;
+\tDECLARE (C, V, K) BYTE, (LIM, STP) ADDRESS;
+\tC = PEEKC;
+\tIF NOT ISALPHA(C) THEN CALL ERROR(0);
+\tTP = TP + 1;
+\tV = C - 'A';
+\tCALL EXPECT('=');
+\tVARS(V) = EVAL(0);
+\tCALL EXPECT(TTO);
+\tLIM = EVAL(0);
+\tSTP = 1;
+\tIF ACCEPT(TSTEP) THEN STP = EVAL(0);
+\tK = 0;
+\tDO WHILE K < FSP;
+\t\tIF FVAR(K) = V THEN FSP = K;
+\t\tK = K + 1;
+\tEND;
+\tIF FSP >= 8 THEN CALL ERROR(6);
+\tFVAR(FSP) = V;
+\tFLIM(FSP) = LIM;
+\tFSTEP(FSP) = STP;
+\tFTP(FSP) = TP;
+\tFLN(FSP) = CURLN;
+\tFSP = FSP + 1;
+END SFOR;
+
+SNEXT: PROCEDURE;
+\tDECLARE (C, V, K, CONT) BYTE, N ADDRESS;
+\tIF FSP = 0 THEN CALL ERROR(3);
+\tK = FSP - 1;
+\tC = PEEKC;
+\tIF ISALPHA(C) THEN
+\tDO;
+\t\tTP = TP + 1;
+\t\tV = C - 'A';
+\t\tDO WHILE FVAR(K) <> V;
+\t\t\tIF K = 0 THEN CALL ERROR(3);
+\t\t\tK = K - 1;
+\t\tEND;
+\tEND;
+\tV = FVAR(K);
+\tN = VARS(V) + FSTEP(K);
+\tVARS(V) = N;
+\tIF FSTEP(K) >= 8000H THEN CONT = NOT SLT(N, FLIM(K));
+\tELSE CONT = NOT SLT(FLIM(K), N);
+\tIF CONT THEN
+\tDO;
+\t\tFSP = K + 1;
+\t\tCURLN = FLN(K);
+\t\tTP = FTP(K);
+\t\tJUMPED = TRUE;
+\tEND;
+\tELSE FSP = K;
+END SNEXT;
+
+SRUN: PROCEDURE;
+\tCALL CLEARV;
+\tCURLN = PSTART;
+\tTP = PSTART + 3;
+\tJUMPED = TRUE;
+END SRUN;
+
+SLIST: PROCEDURE;
+\tDECLARE N ADDRESS;
+\tN = 0;
+\tIF ISDIGIT(PEEKC) THEN N = GETNUM;
+\tCALL LISTFROM(N);
+END SLIST;
+
+SSAVE: PROCEDURE;
+\tCALL FILENAME;
+\tCALL OPEN(.AFT, .FNAME, 2, 0, .STATUS);
+\tCALL CHECKST;
+\tFOPEN = TRUE;
+\tFBN = 0;
+\tFERR = FALSE;
+\tOUTF = TRUE;
+\tCALL LISTFROM(0);
+\tCALL FFLUSH;
+\tOUTF = FALSE;
+\tCALL CLOSE(AFT, .STATUS);
+\tFOPEN = FALSE;
+\tIF FERR THEN
+\tDO;
+\t\tERRNUM = 7;
+\t\tCALL ERROR(10);
+\tEND;
+END SSAVE;
+
+SPOKE: PROCEDURE;
+\tDECLARE A ADDRESS, B BASED A BYTE;
+\tA = EVAL(0);
+\tCALL EXPECT(',');
+\tB = EVAL(0);
+END SPOKE;
+
+STATEMENT: PROCEDURE;
+\tDECLARE T BYTE;
+\tT = PEEKC;
+\tIF T < 80H THEN
+\tDO;
+\t\tCALL SLET;
+\t\tRETURN;
+\tEND;
+\tIF T > TPOKE THEN CALL ERROR(0);
+\tTP = TP + 1;
+\tDO CASE T - 80H;
+\t\tCALL SPRINT;
+\t\tCALL SINPUT;
+\t\tCALL SLET;
+\t\tCALL SIF;
+\t\tCALL ERROR(0);
+\t\tCALL GOLINE(EVAL(0));
+\t\tCALL SGOSUB;
+\t\tCALL SRETURN;
+\t\tCALL SFOR;
+\t\tCALL ERROR(0);
+\t\tCALL ERROR(0);
+\t\tCALL SNEXT;
+\t\tSTOPF = TRUE;
+\t\tSTOPF = TRUE;
+\t\tDO WHILE CH <> CR;
+\t\t\tTP = TP + 1;
+\t\tEND;
+\t\tCALL SRUN;
+\t\tCALL SLIST;
+\t\tDO;
+\t\t\tPEND = PSTART;
+\t\t\tCALL CLEARV;
+\t\t\tSTOPF = TRUE;
+\t\tEND;
+\t\tCALL EXIT;
+\t\tCALL SSAVE;
+\t\tDO;
+\t\t\tCALL FILENAME;
+\t\t\tCALL DOLOAD;
+\t\t\tSTOPF = TRUE;
+\t\t\tJUMPED = TRUE;
+\t\tEND;
+\t\tCALL SPOKE;
+\tEND;
+END STATEMENT;
+
+/* RUN STATEMENTS FROM TP UNTIL THE LINE (DIRECT) OR THE PROGRAM ENDS */
+RUNLOOP: PROCEDURE;
+\tDECLARE T BYTE;
+\tSTOPF = FALSE;
+\tDO WHILE NOT STOPF;
+\t\tIF CURLN <> 0 AND CURLN >= PEND THEN RETURN;
+\t\tCALL CHKBRK;
+\t\tSSP = 0;
+\t\tT = PEEKC;
+\t\tIF T = CR THEN
+\t\tDO;
+\t\t\tIF CURLN = 0 THEN RETURN;
+\t\t\tCURLN = CURLN + LREC(2);
+\t\t\tTP = CURLN + 3;
+\t\tEND;
+\t\tELSE IF T = ':' THEN TP = TP + 1;
+\t\tELSE
+\t\tDO;
+\t\t\tJUMPED = FALSE;
+\t\t\tCALL STATEMENT;
+\t\t\tIF NOT JUMPED THEN
+\t\t\tDO;
+\t\t\t\tT = PEEKC;
+\t\t\t\tIF T <> ':' AND T <> CR THEN CALL ERROR(0);
+\t\t\tEND;
+\t\tEND;
+\tEND;
+END RUNLOOP;
+
+/* ===== MAIN ===== */
+STK0 = .STKA + LENGTH(STKA);
+STACKPTR = STK0;
+PSTART = .MEMORY;
+PEND = PSTART;
+/* SEED IS NOT CLEARED: IT KEEPS CHANGING WHILE WAITING FOR KEYS */
+KQH = 0;
+KQT = 0;
+COL = 0;
+OUTF = FALSE;
+FOPEN = FALSE;
+CURLN = 0;
+CALL CLEARV;
+CALL PUTS(.('ISIS-II BASIC V1.0 (ORIGINAL, WRITTEN IN PL/M-80)', CR, LF, 0));
+CALL PUTNUM(ATOP - PEND);
+CALL PUTS(.(' BYTES FREE.  ESC STOPS A PROGRAM, BYE RETURNS TO ISIS.', CR, LF, 0));
+/* COMMAND TAIL: BASIC FILE.BAS LOADS AND RUNS A PROGRAM */
+CALL READ(1, .LBUF, 120, .ACTUAL, .STATUS);
+LBUF(ACTUAL) = CR;
+TP = .LBUF;
+IF PEEKC <> CR AND PEEKC <> LF THEN
+DO;
+\tI = 0;
+\tDO WHILE CH > ' ' AND I < 14;
+\t\tTBUF(I + 1) = CH;
+\t\tTP = TP + 1;
+\t\tI = I + 1;
+\tEND;
+\tTBUF(0) = '"';
+\tTBUF(I + 1) = '"';
+\tTBUF(I + 2) = CR;
+\tTP = .TBUF;
+\tCALL FILENAME;
+\tCALL DOLOAD;
+\tCALL SRUN;
+\tCALL RUNLOOP;
+END;
+WARM:
+STACKPTR = STK0;
+OUTF = FALSE;
+IF FOPEN THEN CALL CLOSE(AFT, .STATUS);
+FOPEN = FALSE;
+DO FOREVER;
+\tCURLN = 0;
+\tIF COL <> 0 THEN CALL CRLF;
+\tCALL PUTS(.('OK', CR, LF, 0));
+PROMPT:
+\tCALL GETLINE;
+\tCURLN = 0;
+\tIF ENTERPROG THEN GO TO PROMPT;
+\tTP = .TBUF;
+\tIF PEEKC = CR THEN GO TO PROMPT;
+\tCALL RUNLOOP;
+END;
+END BASIC;
+`,
+"GUESS.BAS":`10 REM NUMBER GUESSING GAME
+15 INPUT "WHAT IS YOUR NAME";P$
+20 PRINT "I AM THINKING OF A NUMBER FROM 1 TO 100."
+30 N=RND(100):T=0
+40 INPUT "YOUR GUESS";G
+50 T=T+1
+60 IF G<N THEN PRINT "TOO SMALL":GOTO 40
+70 IF G>N THEN PRINT "TOO BIG":GOTO 40
+80 PRINT "RIGHT, ";P$;"! YOU GOT IT IN";T;"TRIES."
+90 INPUT "PLAY AGAIN (Y/N)";A$
+100 IF LEFT$(A$,1)="Y" THEN 20
+110 END
+`,
+"PRIMES.BAS":`10 REM PRIME NUMBERS BELOW 500
+20 C=0
+30 FOR N=2 TO 499
+40 FOR D=2 TO N
+50 IF D*D>N THEN 90
+60 IF N MOD D=0 THEN 110
+70 NEXT D
+90 PRINT N;:C=C+1
+100 IF C MOD 10=0 THEN PRINT
+110 NEXT N
+120 PRINT:PRINT C;"PRIMES FOUND."
+`,
+"KUKU.BAS":`10 REM MULTIPLICATION TABLE (KUKU)
+20 PRINT "   |";
+30 FOR J=1 TO 9:PRINT TAB(4*J+1);J;:NEXT J:PRINT
+40 PRINT "---+";:FOR J=1 TO 36:PRINT "-";:NEXT J:PRINT
+50 FOR I=1 TO 9
+60 PRINT I;"|";
+70 FOR J=1 TO 9
+80 P=I*J:PRINT TAB(4*J+2-LEN(STR$(P)));P;
+90 NEXT J
+100 PRINT
+110 NEXT I
+`,
+"HANOI.BAS":`10 REM TOWER OF HANOI WITH GOSUB AND A STACK IN @()
+20 INPUT "HOW MANY DISKS (1-8)";N
+30 IF N<1 OR N>8 THEN 20
+40 S=0:M=0:F=1:T=3:V=2
+50 GOSUB 100
+60 PRINT "DONE IN";M;"MOVES."
+70 END
+100 REM MOVE N DISKS FROM F TO T USING V
+110 IF N=0 THEN RETURN
+120 @(S)=N:@(S+1)=F:@(S+2)=T:@(S+3)=V:S=S+4
+130 N=N-1:X=T:T=V:V=X:GOSUB 100
+140 S=S-4:N=@(S):F=@(S+1):T=@(S+2):V=@(S+3)
+150 M=M+1:PRINT "MOVE DISK";N;"FROM";F;"TO";T
+160 @(S)=N:@(S+1)=F:@(S+2)=T:@(S+3)=V:S=S+4
+170 N=N-1:X=F:F=V:V=X:GOSUB 100
+180 S=S-4:N=@(S):F=@(S+1):T=@(S+2):V=@(S+3)
+190 RETURN
+`,
+"LUNAR.BAS":`10 REM LUNAR LANDER: LAND WITH A SPEED OF 5 OR LESS
+20 H=1000:V=50:F=150:T=0
+30 PRINT "TIME HEIGHT SPEED FUEL"
+40 PRINT T;TAB(5);H;TAB(12);V;TAB(18);F
+50 IF F=0 THEN B=0:GOTO 80
+60 INPUT "BURN (0-15)";B
+70 IF B<0 OR B>15 OR B>F THEN 60
+80 F=F-B:V=V+5-B:H=H-V:T=T+1
+90 IF H>0 THEN 40
+100 PRINT "TOUCHDOWN AT SPEED";V
+110 IF V<=5 THEN PRINT "PERFECT LANDING!":END
+120 IF V<=15 THEN PRINT "ROUGH LANDING, BUT YOU LIVED.":END
+130 PRINT "CRASH! YOU MADE A NEW CRATER";V/5;"METERS DEEP."
+`,
+"STRING.BAS":`10 REM STRING DEMO
+20 INPUT "TYPE A WORD";W$
+30 R$=""
+40 FOR I=LEN(W$) TO 1 STEP -1:R$=R$+MID$(W$,I,1):NEXT I
+50 PRINT "REVERSED: ";R$
+60 IF R$=W$ THEN PRINT "IT IS A PALINDROME!"
+70 PRINT "LETTER CODES:";
+80 FOR I=1 TO LEN(W$):PRINT ASC(MID$(W$,I,1));:NEXT I
+90 PRINT
+100 S$="":FOR I=1 TO LEN(W$):S$=S$+CHR$(ASC(MID$(W$,I,1))+1):NEXT I
+110 PRINT "SHIFTED BY ONE: ";S$
+120 PRINT "NUMBER AS TEXT: ";STR$(12345);"  BACK: ";VAL("678")+1
+`,
+"TREK.BAS":`10 REM MINI STAR TREK: DESTROY ALL KLINGONS IN THE 4X4 GALAXY
+20 K=0:FOR I=0 TO 15:@(I)=RND(3)-1:K=K+@(I):NEXT I
+30 IF K=0 THEN 20
+40 E=3000:D=40:Q=RND(16)-1
+50 PRINT "KLINGONS:";K;"  STARDATES:";D
+100 PRINT:PRINT "QUADRANT";Q/4+1;",";Q MOD 4+1;"  ENERGY";E;"  KLINGONS HERE";@(Q)
+110 INPUT "COMMAND (1=MAP 2=WARP 3=PHASER 4=QUIT)";C
+120 IF C=1 THEN GOSUB 300
+130 IF C=2 THEN GOSUB 400
+140 IF C=3 THEN GOSUB 500
+150 IF C=4 THEN END
+160 IF K=0 THEN PRINT "ALL KLINGONS DESTROYED. THE FEDERATION IS SAVED!":END
+170 IF E<=0 THEN PRINT "YOUR SHIP IS OUT OF ENERGY. GAME OVER.":END
+180 IF D<=0 THEN PRINT "TIME IS UP. THE KLINGONS WIN.":END
+190 GOTO 100
+300 FOR Y=0 TO 3:FOR X=0 TO 3
+310 IF Y*4+X=Q THEN PRINT " <";@(Y*4+X);">";:GOTO 330
+320 PRINT "  ";@(Y*4+X);" ";
+330 NEXT X:PRINT:NEXT Y:RETURN
+400 INPUT "TO ROW (1-4)";Y:INPUT "TO COLUMN (1-4)";X
+410 IF Y<1 OR Y>4 OR X<1 OR X>4 THEN 400
+420 Q=(Y-1)*4+X-1:E=E-100:D=D-1:RETURN
+500 IF @(Q)=0 THEN PRINT "NO KLINGONS HERE.":RETURN
+510 INPUT "ENERGY TO FIRE";F
+520 IF F>E THEN PRINT "NOT ENOUGH ENERGY.":RETURN
+530 E=E-F:D=D-1
+540 IF F+RND(200)>300 THEN PRINT "KLINGON DESTROYED!":@(Q)=@(Q)-1:K=K-1:RETURN
+550 H=RND(300):E=E-H:PRINT "MISSED! THE KLINGON HITS YOU FOR";H;"UNITS."
+560 RETURN
 `};
