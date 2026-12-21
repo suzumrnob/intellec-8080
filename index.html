@@ -1,0 +1,243 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>INTELLEC-8080 エミュレータ</title>
+<link rel="icon" href="data:,">
+<link href="https://fonts.googleapis.com/css2?family=VT323&family=IBM+Plex+Mono:wght@400;600&family=IBM+Plex+Sans+JP:wght@400;600;700&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:dark;--bg:#0b1830;--pan:#122a52;--pan2:#0e2244;--line:#2a4a80;--ink:#e6eeff;--dim:#9db2d8;--acc:#36a3ff;--crt:#59ff8f;--led:#ff4a3d}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.55 "IBM Plex Sans JP",system-ui,sans-serif}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+header{background:linear-gradient(180deg,#1c4b9c,#123a80);border-bottom:3px solid #0a2552;padding:14px 20px;display:flex;align-items:center;gap:18px;flex-wrap:wrap}
+header h1{margin:0;font:700 28px/1.05 "IBM Plex Sans JP",sans-serif;letter-spacing:.02em}
+header h1 small{display:block;font-size:13px;font-weight:400;color:#c8d8f8;margin-top:4px}
+.leds{margin-left:auto;display:flex;flex-direction:column;gap:6px}
+.ledrow{display:flex;align-items:center;gap:5px}
+.ledrow b{font:600 11px "IBM Plex Mono",monospace;color:#c8d8f8;width:62px}
+.ledrow i,#led-run{width:11px;height:11px;border-radius:50%;background:#3a1414;box-shadow:inset 0 1px 2px #000}
+.ledrow i:nth-of-type(4n){margin-right:5px}
+.ledrow i.on,#led-run.on{background:var(--led);box-shadow:0 0 6px var(--led)}
+main{max-width:1400px;margin:0 auto;padding:16px;display:grid;gap:16px;grid-template-columns:minmax(0,1.4fr) minmax(0,1fr)}
+@media(max-width:1000px){main{grid-template-columns:minmax(0,1fr)}}
+section{background:var(--pan);border:1px solid var(--line);border-radius:10px;padding:12px}
+h2{margin:0 0 8px;font-size:15px;font-weight:600;color:var(--dim)}
+button,select,input{font:inherit;color:var(--ink)}
+button{min-height:40px;padding:6px 14px;border-radius:8px;border:1px solid var(--line);background:#1b3a6e;cursor:pointer}
+button:hover:not(:disabled){background:#24508f}
+button:disabled{opacity:.4;cursor:default}
+button:focus-visible,select:focus-visible,input:focus-visible,textarea:focus-visible,#crt:focus-visible{outline:2px solid var(--acc);outline-offset:2px}
+button.pri{background:#1f7a3c;border-color:#2c9c51}
+button.pri:hover:not(:disabled){background:#27924a}
+select,input[type=text],input:not([type]){background:var(--pan2);border:1px solid var(--line);border-radius:8px;padding:6px 8px;min-height:40px;font-size:16px}
+.bar{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+.mono{font-family:"IBM Plex Mono",monospace}
+</style>
+</head>
+<body>
+<header>
+<h1>INTELLEC-8080 エミュレータ<small>8080 CPU ＋ F800H の ISIS 互換モニタ（オリジナル実装）・ブラウザで動作</small></h1>
+<div class="leds" id="leds" aria-label="フロントパネル：アドレスとデータのランプ"></div>
+</header>
+<main>
+<style>
+.con{display:flex;flex-direction:column;gap:10px}
+#crt{background:radial-gradient(ellipse at center,#06200f,#020a05 80%);border:10px solid #1a1f26;border-radius:14px;box-shadow:inset 0 0 40px #000,0 0 0 2px #333;padding:12px 14px;overflow-x:auto;cursor:text}
+#crt.bell{animation:bell .25s}
+@keyframes bell{50%{box-shadow:inset 0 0 40px #000,0 0 0 4px var(--crt)}}
+#scr{margin:0;font:18px/1.12 VT323,monospace;color:var(--crt);text-shadow:0 0 4px #2bff6a99;white-space:pre;width:max-content}
+.cur{background:var(--crt);color:#031;animation:blink 1s steps(1) infinite}
+@keyframes blink{50%{background:transparent;color:var(--crt)}}
+#crt:not(:focus) .cur{background:transparent;outline:1px solid var(--crt)}
+.hint{font-size:13px;color:var(--dim)}
+#crt:focus+.hint .h1{display:none}
+#mline{flex:1;font-family:"IBM Plex Mono",monospace}
+#st{font-size:14px;color:#ffd166;min-height:1.5em}
+</style>
+<div class="con">
+<section>
+<div class="bar" style="margin-bottom:10px">
+<span id="led-run" title="実行中ランプ"></span>
+<button id="run" class="pri">▶ 実行 (F5)</button>
+<button id="stop">■ 停止</button>
+<button id="step">1命令 (F11)</button>
+<button id="over">ステップオーバー (F10)</button>
+<button id="reset">リセット</button>
+<select id="speed" aria-label="速度"><option value="2m">2 MHz（実機相当）</option><option value="max">最高速</option></select>
+<button id="cls">画面消去</button>
+</div>
+<div id="crt" tabindex="0" aria-label="コンソール端末。クリックしてキー入力"><pre id="scr"></pre></div>
+<p class="hint"><span class="h1">画面をクリックするとキーボードで入力できます。</span>モニタのプロンプトは「.」。「?」と打つとコマンド一覧が出ます。貼り付けもできます。</p>
+<div class="bar"><input id="mline" placeholder="スマホ用：ここに打って送信（最後に Enter が付きます）" autocomplete="off" autocapitalize="characters"><button id="msend">送信</button><button id="mesc">ESC</button></div>
+<div id="st" role="status"></div>
+</section>
+<style>
+.tabs{display:flex;gap:4px;flex-wrap:wrap;margin-bottom:10px}
+.tabs button{border-radius:8px 8px 0 0;background:var(--pan2)}
+.tabs button.on{background:var(--acc);border-color:var(--acc);color:#001428;font-weight:600}
+textarea{width:100%;background:#0a1a36;color:var(--ink);border:1px solid var(--line);border-radius:8px;padding:10px;font:14px/1.5 "IBM Plex Mono",monospace;tab-size:8;resize:vertical}
+#src{min-height:340px}
+pre.out{background:#0a1a36;border:1px solid var(--line);border-radius:8px;padding:10px;margin:8px 0 0;font:13px/1.45 "IBM Plex Mono",monospace;max-height:320px;overflow:auto;white-space:pre}
+#asmerr{background:#3a1020;border:1px solid #a33;border-radius:8px;padding:8px 8px 8px 28px;margin:8px 0 0;color:#ffc2c2;font-family:"IBM Plex Mono",monospace;font-size:13px}
+#asmerr li{cursor:pointer}
+#asmmsg{margin:8px 0 0;font-size:14px;color:#bfe6c9}
+.pane p{margin:6px 0}
+.pane h3{margin:14px 0 6px;font-size:15px}
+.help table{border-collapse:collapse;width:100%;font-size:14px}
+.help td,.help th{border-bottom:1px solid var(--line);padding:5px 6px;text-align:left;vertical-align:top}
+.help code,.help td:first-child{font-family:"IBM Plex Mono",monospace;white-space:nowrap}
+</style>
+<section>
+<div class="tabs" role="tablist">
+<button class="on" data-p="p-asm">アセンブラ</button>
+<button data-p="p-tape">紙テープ</button>
+<button data-p="p-prn">プリンタ</button>
+<button data-p="p-rom">ROM</button>
+<button data-p="p-help">使い方</button>
+</div>
+<div class="pane" id="p-asm">
+<div class="bar" style="margin-bottom:8px">
+<select id="sample" aria-label="サンプル"></select>
+<button id="asm">アセンブル</button>
+<button id="asmrun" class="pri">アセンブルして実行</button>
+<button id="tohex">HEX にして紙テープへ</button>
+</div>
+<textarea id="src" spellcheck="false" aria-label="アセンブリのソース"></textarea>
+<ul id="asmerr" hidden></ul>
+<p id="asmmsg"></p>
+<pre class="out" id="lst" aria-label="リスト"></pre>
+</div>
+<div class="pane" id="p-tape" hidden>
+<h3>テープリーダ（モニタの R コマンドで読む）</h3>
+<textarea id="rdr" rows="6" spellcheck="false" placeholder=":10010000..." aria-label="リーダのテープ"></textarea>
+<div class="bar"><button id="rdrset">リーダにセット</button><span class="hint">残り <b id="rdrn">0</b> 文字。セット後、モニタで「R」または「R バイアス」。</span></div>
+<h3>テープパンチ（W と E コマンドの出力）</h3>
+<textarea id="punch" rows="6" readonly aria-label="パンチの出力"></textarea>
+<div class="bar"><button id="punchcopy">コピー</button><button id="punch2rdr">リーダへ移す</button><button id="punchclr">消去</button></div>
+</div>
+<div class="pane" id="p-prn" hidden>
+<p class="hint">プログラムがモニタの LO (F80FH) か ポート FCH に出した文字がここに印字されます。</p>
+<pre class="out" id="prn" style="min-height:160px"></pre>
+<div class="bar" style="margin-top:8px"><button id="prnclr">消去</button></div>
+</div>
+<div class="pane" id="p-rom" hidden>
+<p>いまの ROM：<b id="romname"></b></p>
+<div class="bar">
+<label class="bar"><span>ROM イメージを読む (.bin / .hex)</span><input type="file" id="romfile" accept=".bin,.rom,.hex,.ihx,application/octet-stream"></label>
+</div>
+<div class="bar" style="margin-top:8px">
+<button id="rombuiltin">内蔵モニタに戻す</button>
+<button id="ramclr">RAM を消去してリセット</button>
+<label class="bar"><input type="checkbox" id="romwp" checked> F800H～FFFFH を書き込み禁止</label>
+</div>
+<p id="rommsg" class="hint"></p>
+<p class="hint">.bin は最大 2048 バイトを F800H から置きます。.hex は F800H 以上の番地だけを読み込みます。リセットすると F800H から起動します。本物の Intel のモニタ ROM はお手持ちのものをお使いください（このサイトには含まれていません）。</p>
+</div>
+<div class="pane help" id="p-help" hidden>
+<h3>モニタのコマンド（プロンプト「.」のあとに打つ）</h3>
+<table>
+<tr><td>D 開始,終了</td><td>メモリを16進と文字で表示（終了を省くと128バイト）。キーを押すと中断</td></tr>
+<tr><td>S 番地</td><td>メモリを書き換え。値を打ってスペースで次へ、Enter で終了</td></tr>
+<tr><td>X / X r</td><td>レジスタの表示 / 変更（A B C D E F H L M P S）</td></tr>
+<tr><td>G 開始,BP1,BP2</td><td>実行。ブレークポイントを2つまで置ける（RST 7 を使用）。止まると「#番地」</td></tr>
+<tr><td>F 開始,終了,値</td><td>メモリを値で埋める</td></tr>
+<tr><td>M 開始,終了,先</td><td>メモリを転送</td></tr>
+<tr><td>H 値1,値2</td><td>16進の和と差</td></tr>
+<tr><td>R バイアス</td><td>紙テープリーダから Intel HEX を読む</td></tr>
+<tr><td>W 開始,終了 / E 番地</td><td>紙テープパンチへ Intel HEX を書く / 終わりのレコード</td></tr>
+</table>
+<h3>プログラムから使える入口（ISIS モニタと同じ番地）</h3>
+<table>
+<tr><td>F800H</td><td>コールドスタート</td></tr>
+<tr><td>F803H CI</td><td>1文字入力 → A</td></tr>
+<tr><td>F806H RI</td><td>リーダ1文字 → A（終わりなら CY=1）</td></tr>
+<tr><td>F809H CO</td><td>C の文字をコンソールへ</td></tr>
+<tr><td>F80CH PO / F80FH LO</td><td>C の文字をパンチ / プリンタへ</td></tr>
+<tr><td>F812H CSTS</td><td>入力があれば A=FFH、なければ 00H</td></tr>
+<tr><td>F815H～F821H</td><td>IOCHK / IOSET / MEMCK / IODEF / SPCL</td></tr>
+<tr><td>JMP 0000H</td><td>モニタへ戻る（モニタが起動時に 0000H と 0038H に JMP を書きます）</td></tr>
+</table>
+<h3>入出力ポート</h3>
+<table>
+<tr><td>F6H / F7H</td><td>コンソール データ / 状態（bit0=送信可、bit1=受信あり）</td></tr>
+<tr><td>F8H / F9H</td><td>テープリーダ データ / 状態（bit1=データあり）</td></tr>
+<tr><td>FAH</td><td>テープパンチ</td></tr>
+<tr><td>FCH</td><td>プリンタ</td></tr>
+</table>
+<h3>メモリ</h3>
+<p>0000H～F77FH がユーザー用 RAM、F780H～F7FFH はモニタの作業領域、F800H～FFFFH がモニタ ROM です。プログラムは 0100H から置くのがおすすめです。</p>
+<p class="hint">このモニタは、Intellec MDS の ISIS モニタとコマンドや入口の番地を合わせて一から書いたもので、Intel 社のコードは含みません。Intel 社とは関係ありません。CPU は 8080 の全命令を実装し、8080 用の CPU テストプログラム（TST8080・8080EXM）をすべて通過しています。</p>
+</div>
+</section>
+</div>
+<style>
+.side{display:flex;flex-direction:column;gap:16px}
+#regs{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:6px}
+.reg{display:flex;align-items:center;gap:6px;background:var(--pan2);border:1px solid var(--line);border-radius:8px;padding:2px 8px}
+.reg span{font:600 13px "IBM Plex Mono",monospace;color:var(--dim);width:22px}
+.reg input{border:0;background:transparent;width:100%;min-height:34px;padding:0;font:600 17px "IBM Plex Mono",monospace;color:#fff;text-transform:uppercase}
+.reg input:read-only{color:#d6e4ff}
+#flags{display:flex;gap:10px;flex-wrap:wrap;margin-top:10px;font:600 13px "IBM Plex Mono",monospace}
+.flag{display:flex;align-items:center;gap:5px;color:var(--dim)}
+.flag i{width:12px;height:12px;border-radius:50%;background:#3a1414}
+.flag.on{color:#fff}
+.flag.on i{background:var(--led);box-shadow:0 0 6px var(--led)}
+.cyc{font-size:13px;color:var(--dim);margin-top:8px}
+#dis{font:14px/1.5 "IBM Plex Mono",monospace;background:#0a1a36;border:1px solid var(--line);border-radius:8px;padding:4px 0;margin-top:8px}
+.dl{display:grid;grid-template-columns:22px 50px 80px 1fr;cursor:pointer;padding:0 6px}
+.dl:hover{background:#16305c}
+.dl i{width:10px;height:10px;border-radius:50%;margin:6px 0 0 4px;border:1px solid #445}
+.dl.bp i{background:var(--led);border-color:var(--led)}
+.dl.pc{background:#1e4f2e;color:#fff}
+.dl .ad{color:#8fb4ff}
+.dl .by{color:#7f8fb0}
+.dl.pc .ad{color:#b6ffcb}
+#mem{font:13px/1.5 "IBM Plex Mono",monospace;background:#0a1a36;border:1px solid var(--line);border-radius:8px;padding:8px;margin:8px 0 0;overflow-x:auto;white-space:pre}
+#mem .ad{color:#8fb4ff}
+#mem b{font-weight:600;border-radius:3px}
+.mpc{background:#1f7a3c;color:#fff}
+.msp{background:#7a4b1f;color:#fff}
+.mhl{background:#3b3b8f;color:#fff}
+.key{font-size:12px;color:var(--dim);margin-top:6px}
+.key b{padding:0 4px;border-radius:3px}
+.addr{width:7em;font-family:"IBM Plex Mono",monospace;text-transform:uppercase}
+</style>
+<div class="side">
+<section>
+<h2>レジスタ（停止中は値を直接書き換えられます）</h2>
+<div id="regs"></div>
+<div id="flags"></div>
+<div class="cyc">経過サイクル <span id="cyc" class="mono">0</span></div>
+</section>
+<section>
+<h2>逆アセンブル（行をクリックでブレークポイント）</h2>
+<div class="bar">
+<input id="disaddr" class="addr" placeholder="番地" aria-label="逆アセンブルの番地">
+<button id="disgo">表示</button>
+<label class="bar"><input type="checkbox" id="follow" checked> PC を追う</label>
+</div>
+<div id="dis"></div>
+<div class="bar" style="margin-top:8px"><span class="hint">ブレークポイント：<span id="bplist" class="mono"></span></span><button id="bpclr">全部解除</button></div>
+</section>
+<section>
+<h2>メモリ</h2>
+<div class="bar">
+<input id="memaddr" class="addr" placeholder="番地" value="0100" aria-label="メモリの番地">
+<button id="memgo">表示</button>
+<button id="memup" aria-label="前へ">▲</button>
+<button id="memdn" aria-label="次へ">▼</button>
+</div>
+<pre id="mem"></pre>
+<div class="key"><b class="mpc">PC</b> <b class="msp">SP</b> <b class="mhl">HL</b> の位置に色が付きます</div>
+</section>
+</div>
+</main>
+<script src="cpu.js"></script>
+<script src="asm.js"></script>
+<script src="monitor.js"></script>
+<script src="samples.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
