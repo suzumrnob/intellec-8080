@@ -19,8 +19,9 @@ default:return 0xff}},
 out:(p,v)=>{if(p===0xf6)term.put(v);else if(p===0xfa){punch+=String.fromCharCode(v&127);dirty.punch=true}else if(p===0xfc){printer+=String.fromCharCode(v&127);dirty.prn=true}}};
 const cpu=new I8080(bus);
 const dirty={punch:false,prn:false};
+let monSym=null;
 function loadMonitor(){const r=Asm8080.assemble(MONITOR_SRC);if(r.errors.length){console.error(r.errors);return}
-for(let a=0xf800;a<=0xffff;a++)mem[a]=0xff;for(const[a,b]of r.bytes)mem[a]=b;romName='内蔵モニタ (ISIS互換オリジナル)'}
+for(let a=0xf800;a<=0xffff;a++)mem[a]=0xff;for(const[a,b]of r.bytes)mem[a]=b;romName='内蔵モニタ (ISIS互換オリジナル)';monSym=r.sym}
 // ===== 端末 =====
 const COLS=80,ROWS=24;
 const term={buf:[],cx:0,cy:0,dirty:true,
@@ -38,6 +39,9 @@ term.clear();
 // 80桁が画面幅に収まるよう文字の大きさを合わせる
 function fitCrt(){const c=$('crt'),s=$('scr');const w=c.clientWidth-30;s.style.fontSize='20px';const pw=s.getBoundingClientRect().width||1;s.style.fontSize=Math.max(10,Math.min(22,20*w/pw)).toFixed(2)+'px'}
 const fitObs=new ResizeObserver(fitCrt);fitObs.observe($('crt'));if(document.fonts)document.fonts.ready.then(fitCrt);
+// ===== ISIS-II 互換モード =====
+let mode='mon';
+const isis=makeIsis({mem,cpu,term,kbd,wr:bus.wr,reader,toHex:(b,e)=>toHex(b,e),monSym:()=>monSym,status:s=>setStatus(s),lp:b=>{for(const x of b)printer+=String.fromCharCode(x&127);dirty.prn=true},punch:b=>{for(const x of b)punch+=String.fromCharCode(x&127);dirty.punch=true}});
 function sendKeys(s){for(const ch of s){const c=ch.charCodeAt(0);if(c<128)kbd.push(c===10?13:c)}}
 // ===== 実行制御 =====
 let running=false,speed='2m',lastT=0,tempBp=-1,status='';
@@ -50,18 +54,26 @@ const dt=Math.min(100,t-lastT);lastT=t;
 const target=speed==='max'?1e9:Math.max(1,dt)*2000;
 const tLimit=performance.now()+(speed==='max'?14:10);
 const c0=cpu.cycles;let first=true,n=0;idle=0;
+if(mode==='isis'){isis.checkAbort();if(isis.state==='cli'){isis.cliTick();refresh(false);requestAnimationFrame(frame);return}}
 while(cpu.cycles-c0<target){
 if(!first&&(bps.has(cpu.pc)||cpu.pc===tempBp)){stop(cpu.pc===tempBp?'ステップオーバー完了':'ブレークポイント '+H(cpu.pc,4)+'H で停止');return}
-first=false;cpu.step();
+first=false;
+if(mode==='isis'){if(cpu.pc===0x40){const r=isis.syscall();if(r==='wait'||r==='exit'||isis.state!=='prog')break;continue}if(cpu.pc===0){isis.exitProg();break}}
+cpu.step();
 if(cpu.halt&&!cpu.ie){stop('HLT 命令で停止 ('+H((cpu.pc-1)&0xffff,4)+'H)');return}
 if(idle>300)break;
 if((++n&4095)===0&&performance.now()>tLimit)break}
 refresh(false);requestAnimationFrame(frame)}
-function stepOne(){if(running)return;cpu.halt=false;cpu.step();setStatus('1命令実行: PC='+H(cpu.pc,4)+'H');refresh(true)}
+function stepOne(){if(running)return;cpu.halt=false;
+if(mode==='isis'&&isis.state!=='prog'){setStatus('ISIS-II のコマンド待ちです。実行ボタンで再開してください。');return}
+if(mode==='isis'&&cpu.pc===0x40){const r=isis.syscall();if(r==='wait'){setStatus('ISIS システムコール：キー入力待ち。実行ボタンで再開してください。');refresh(true);return}}else if(mode==='isis'&&cpu.pc===0){isis.exitProg();refresh(true);return}else cpu.step();setStatus('1命令実行: PC='+H(cpu.pc,4)+'H');refresh(true)}
 function stepOver(){if(running)return;const op=mem[cpu.pc];
 const isCall=op===0xcd||(op&0xc7)===0xc4||op===0xdd||op===0xed||op===0xfd;const isRst=(op&0xc7)===0xc7;
 if(isCall||isRst){tempBp=(cpu.pc+(isCall?3:1))&0xffff;cpu.step();if(cpu.pc===tempBp){tempBp=-1;refresh(true);return}start()}else stepOne()}
-function reset(){const wasRun=running;running=false;cpu.reset();cpu.pc=0xf800;kbd.length=0;term.put(13);term.put(10);setStatus('リセット');refresh(true);if(wasRun||true)start()}
+function reset(){running=false;cpu.reset();kbd.length=0;
+if(mode==='isis'){isis.boot();refresh(true);start();return}
+cpu.pc=0xf800;term.put(13);term.put(10);setStatus('リセット');refresh(true);start()}
+function setMode(m){mode=m;$('mode').value=m;document.body.classList.toggle('isis',m==='isis');if(m==='mon'){isis.state='off';term.clear()}reset();crt.focus()}
 function updButtons(){$('run').disabled=running;$('stop').disabled=!running;$('step').disabled=running;$('over').disabled=running;
 document.querySelectorAll('.reg input').forEach(e=>e.readOnly=running);$('led-run').classList.toggle('on',running)}
 // ===== 表示 =====
@@ -112,6 +124,7 @@ $('step').addEventListener('click',stepOne);
 $('over').addEventListener('click',stepOver);
 $('reset').addEventListener('click',()=>{reset();$('crt').focus()});
 $('speed').addEventListener('change',e=>speed=e.target.value);
+$('mode').addEventListener('change',e=>setMode(e.target.value));
 addEventListener('keydown',e=>{if(e.key==='F5'&&!e.ctrlKey){e.preventDefault();running?stop():$('run').click()}else if(e.key==='F10'){e.preventDefault();stepOver()}else if(e.key==='F11'){e.preventDefault();stepOne()}});
 // ===== キーボード =====
 const crt=$('crt');
@@ -146,7 +159,9 @@ const entry=r.start!==null?r.start:(r.bytes.size?lo:0);r.entry=entry;
 $('asmmsg').textContent=r.bytes.size?`${r.bytes.size} バイトを ${H(lo,4)}H～${H(hi,4)}H に書き込みました。実行開始は ${H(entry,4)}H。モニタで「G ${H(entry,4)}」と打つと実行します。`+(rom?` (ROM 領域の ${rom} バイトは書き込み禁止のため無視)`:''):'出力するコードがありません。';
 $('lst').textContent=Asm8080.listingText(r);refresh(true);return r}
 $('asm').addEventListener('click',doAsm);
-$('asmrun').addEventListener('click',()=>{const r=doAsm();if(!r||!r.bytes.size)return;sendKeys('G '+H(r.entry,4)+'\r');start();crt.focus()});
+$('asmrun').addEventListener('click',()=>{const r=doAsm();if(!r||!r.bytes.size)return;
+if(mode==='isis'){if(isis.state!=='cli'){$('asmmsg').textContent+=' （ISIS-II でプログラム実行中のため、終わってからもう一度押してください）';return}term.put(13);term.put(10);isis.runAt(r.entry);start();crt.focus();return}
+sendKeys('G '+H(r.entry,4)+'\r');start();crt.focus()});
 $('asmerr').addEventListener('click',e=>{const li=e.target.closest('li');if(!li)return;const n=+li.dataset.l;const lines=src.value.split('\n');let p=0;for(let i=0;i<n-1;i++)p+=lines[i].length+1;src.focus();src.setSelectionRange(p,p+(lines[n-1]||'').length)});
 function toHex(bytes,entry){const addrs=[...bytes.keys()].sort((a,b)=>a-b);let out='',i=0;
 while(i<addrs.length){const st=addrs[i];const rec=[bytes.get(st)];i++;while(i<addrs.length&&addrs[i]===st+rec.length&&rec.length<16){rec.push(bytes.get(addrs[i]));i++}
@@ -168,7 +183,7 @@ const txt=new TextDecoder().decode(buf.slice(0,64));
 if(/^\s*:[0-9A-Fa-f]{8}/.test(txt)){const m=parseIntelHex(new TextDecoder().decode(buf));let k=0;for(const[a,b]of m){if(a>=0xf800){mem[a]=b;k++}}msg=`Intel HEX から ${k} バイトを F800H～FFFFH に読み込みました。`}
 else{if(buf.length>2048){$('rommsg').textContent=`ファイルが大きすぎます (${buf.length} バイト)。2048 バイト以下の ROM イメージを選んでください。`;return}
 for(let a=0xf800;a<=0xffff;a++)mem[a]=0xff;mem.set(buf,0xf800);msg=`${buf.length} バイトを F800H から読み込みました。`}
-romName=f.name;$('romname').textContent=romName;$('rommsg').textContent=msg+'リセットして起動します。';e.target.value='';term.clear();reset()});
+monSym=null;romName=f.name;$('romname').textContent=romName;$('rommsg').textContent=msg+'リセットして起動します。';e.target.value='';term.clear();reset()});
 $('rombuiltin').addEventListener('click',()=>{loadMonitor();$('romname').textContent=romName;$('rommsg').textContent='内蔵モニタに戻しました。';term.clear();reset()});
 $('romwp').addEventListener('change',e=>romProtect=e.target.checked);
 $('ramclr').addEventListener('click',()=>{mem.fill(0,0,0xf800);$('rommsg').textContent='RAM (0000H～F7FFH) を 0 にしました。';term.clear();reset()});
