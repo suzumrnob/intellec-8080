@@ -10,6 +10,7 @@
 :root{color-scheme:dark;--bg:#0b1830;--pan:#122a52;--pan2:#0e2244;--line:#2a4a80;--ink:#e6eeff;--dim:#9db2d8;--acc:#36a3ff;--crt:#59ff8f;--led:#ff4a3d}
 *{box-sizing:border-box;min-width:0}
 body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.55 "IBM Plex Sans JP",system-ui,sans-serif}
+  body{transition:background-color .4s}body.isis{--bg:#0a2229;--pan:#113a47;--pan2:#0d2e3a}body.cpm{--bg:#18173a;--pan:#272a63;--pan2:#1e2054}
 @media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
 header{background:linear-gradient(180deg,#1c4b9c,#123a80);border-bottom:3px solid #0a2552;padding:14px 20px;display:flex;align-items:center;gap:18px;flex-wrap:wrap}
 header h1{margin:0;font:700 28px/1.05 "IBM Plex Sans JP",sans-serif;letter-spacing:.02em}
@@ -323,6 +324,6 @@ body.isis #crt{border-color:#26201a}
 <script src="cpmbasic.js?v=8"></script>
   <script src="cpmbdsc.js?v=9"></script>
   <script src="cpm.js?v=9"></script>
-<script src="app.js?v=9"></script>
+<script src="app.js?v=10"></script>
 </body>
 </html>
