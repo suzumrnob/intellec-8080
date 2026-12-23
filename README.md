@@ -3,7 +3,7 @@ Intel 8080 emulator in the browser with an ISIS-compatible monitor at F800H (ori
 
 ## ライセンスの表示
 
-intellec-8080 のコードの多くは、AI（Claude Opus 5.6）が著者の指示を受けて書いたものです。
+intellec-8080 のコードの多くは、AI（Claude Opus 5.6 など）が著者の指示を受けて書いたものです。
 
 intellec-8080 自身のコードは [MIT License](LICENSE) です（Copyright (c) 2026 suzumrnob）。使う、直す、配る、売るなど自由にできます。条件は、この表示を残すことだけです。
 
@@ -16,4 +16,4 @@ F800H のモニタ、ISIS-II 互換の部分、PL/M-80 コンパイラ、BASIC�
 
 ### License
 
-The code of intellec-8080 itself is under the [MIT License](LICENSE). Much of the code of intellec-8080 was written by an AI (Claude Opus 5.6) under the direction of the author. CP/M 2.2 is Digital Research software, used under the right granted by DRDOS, Inc. in 2022 ([LICENSES/CPM.txt](LICENSES/CPM.txt)). BDS C 1.60 was released into the public domain by its author, Leor Zolman, in 2002.
+The code of intellec-8080 itself is under the [MIT License](LICENSE). Much of the code of intellec-8080 was written by AI (Claude Opus 5.6 and other models) under the direction of the author. CP/M 2.2 is Digital Research software, used under the right granted by DRDOS, Inc. in 2022 ([LICENSES/CPM.txt](LICENSES/CPM.txt)). BDS C 1.60 was released into the public domain by its author, Leor Zolman, in 2002.
