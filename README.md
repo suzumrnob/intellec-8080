@@ -1,6 +1,8 @@
 # intellec-8080
 Intel 8080 emulator in the browser with an ISIS-compatible monitor at F800H (original implementation)
 
+**▶ [ブラウザで起動する / Run in your browser](https://suzumrnob.github.io/intellec-8080/)**
+
 ## ライセンスの表示
 
 intellec-8080 のコードの多くは、AI（Claude Opus 5.6 など）が著者の指示を受けて書いたものです。
