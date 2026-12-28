@@ -1,4 +1,7 @@
 # intellec-8080
+
+![アクセス数 (今日 / 累計)](https://hits.sh/github.com/suzumrnob/intellec-8080.svg?view=today-total&label=%E3%82%A2%E3%82%AF%E3%82%BB%E3%82%B9&color=0067c0)
+
 Intel 8080 emulator in the browser with an ISIS-compatible monitor at F800H (original implementation)
 
 **▶ [ブラウザで起動する / Run in your browser](https://suzumrnob.github.io/intellec-8080/)**
