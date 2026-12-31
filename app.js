@@ -76,22 +76,24 @@ if(mode==='isis'){isis.boot();refresh(true);start();return}
 cpu.pc=0xf800;term.put(13);term.put(10);if(mode==='cpm'){sendKeys('B\r');setStatus('CP/M 2.2 を C: から起動します（モニタの B コマンド）');}else setStatus('リセット');refresh(true);start()}
 function setMode(m){mode=m;$('mode').value=m;document.body.classList.toggle('isis',m==='isis');document.body.classList.toggle('cpm',m==='cpm');if(m!=='isis'){isis.state='off';term.clear()}dsTarget();reset();crt.focus()}
 // ===== CP/M モード：コンパイル結果を CP/M ディスクの .COM にし、0100H から実行する =====
-function cpmLang(){try{return lang==='basic'||lang==='c'}catch(e){return false}}
+function cpmLang(){try{return lang==='basic'||lang==='c'||lang==='smallc'}catch(e){return false}}
 function dsTarget(){const n=$('dsname'),b=$('dssave');if(!n||!b)return;const c=mode==='cpm'||cpmLang();b.textContent=c?'CP/M ディスクに保存':'ISIS ディスクに保存';n.value=(c?'C:':':F0:')+n.value.replace(/^(:F\d:|[A-P]:)/i,'')}
 function cpmActive(){return typeof CPM!=='undefined'&&mem[0]===0xC3&&mem[5]===0xC3&&(mem[6]|mem[7]<<8)>=0x8000}
 function cpmName(ext){const m=/^(?:([A-P]):)?([A-Z0-9$_-]{1,8})(\.[A-Z0-9]{0,3})?$/.exec($('dsname').value.trim().toUpperCase());if(!m)return null;return{d:m[1]?m[1].charCodeAt(0)-65:2,dl:(m[1]||'C')+':',n:m[2],e:(m[3]||'').slice(1),ext}}
 function cpmWarm(){if(!cpmActive())return;kbd.length=0;cpu.halt=false;cpu.pc=0;term.put(13);term.put(10);start()}
 function cpmDone(r,run){const msg=$('asmmsg');let lo=0x10000,hi=-1;for(const a of r.bytes.keys()){lo=Math.min(lo,a);hi=Math.max(hi,a)}if(lo<0x100||hi>=0xC000){msg.textContent+=' ※ CP/M のプログラムは 0100H～BFFFH に置いてください（アセンブラなら ORG 100H）。CP/M ディスクには保存していません。';return}const f=cpmName();if(!f||f.d>=CPM.DRV.length){msg.textContent+=' ※ 下の保存欄のファイル名が正しくありません（例 C:PROG.PLM）。';return}const bin=new Uint8Array(((hi-0x100+128)>>7)<<7);for(const[a,b]of r.bytes)bin[a-0x100]=b;const e=CPM.writeFile(f.d,0,f.n+'.COM',bin);CPM.refresh();if(e){msg.textContent+=' ※ '+f.dl+f.n+'.COM を書けませんでした：'+e;return}msg.textContent=`${r.plm?'コンパイル成功。':''}CP/M の ${f.dl}${f.n}.COM（0100H～${H(hi,4)}H、${bin.length} バイト）に保存しました。`;if(!cpmActive()){msg.textContent+=run?' CP/M がまだ起動していないので実行できません。「リセット」で起動してから、もう一度押してください。':' CP/M で「'+f.n+'」と打つと実行します。';return}if(!run){msg.textContent+=' ディスクの内容が変わったので CP/M をウォームブートしました。「'+f.n+'」と打つと実行します。';cpmWarm();return}msg.textContent+=' CP/M のプログラムとして実行します。';kbd.length=0;const cd=mem[4]&15,us=mem[4]>>4;mem[0x80]=0;mem[0x81]=0;for(const b of[0x5C,0x6C]){mem[b]=0;for(let i=1;i<12;i++)mem[b+i]=32;for(let i=12;i<16;i++)mem[b+i]=0}mem[0x7C]=0;const t=[0x0E,0x0D,0xCD,5,0,0x0E,0x20,0x1E,us,0xCD,5,0,0x0E,0x0E,0x1E,cd,0xCD,5,0,0xC3,r.entry&255,r.entry>>8];t.forEach((b,i)=>mem[0xBFE0+i]=b);mem[0xBFDE]=0;mem[0xBFDF]=0;cpu.halt=false;cpu.sp=0xBFDE;cpu.pc=0xBFE0;term.put(13);term.put(10);start();crt.focus()}
 // BASIC と C：ソースを C: に保存し、CP/M の SUBMIT（A:$$$.SUB）で CC・CLINK・実行や BASIC を自動で打ち込む
-function langRun(run){const msg=$('asmmsg'),C=lang==='c',ext=C?'C':'BAS';$('asmerr').hidden=true;$('lst').textContent='';lastAsm=null;
+// Small-C は SMALLC・ASM・LOAD・実行
+function langRun(run){const msg=$('asmmsg'),SC=lang==='smallc',C=lang==='c'||SC,ext=C?'C':'BAS';$('asmerr').hidden=true;$('lst').textContent='';lastAsm=null;
 if(typeof CPM==='undefined'||!CPM.ready()){msg.textContent='CP/M のディスクを準備中です。少し待ってからもう一度押してください。';return}
-if(C&&!CPM.list(2).some(x=>x.name==='CC.COM')){msg.textContent='C: に BDS C（CC.COM）が見つかりません。「CP/M」タブの「標準ファイル」で入れ直してください。';return}
+if(SC&&!['SMALLC.COM','CRUN.ASM'].every(n=>CPM.list(2).some(x=>x.user===0&&x.name===n))){msg.textContent='C: に Small-C（SMALLC.COM と CRUN.ASM）が見つかりません。「CP/M」タブの「標準ファイル」で入れ直してください。';return}
+if(lang==='c'&&!CPM.list(2).some(x=>x.name==='CC.COM')){msg.textContent='C: に BDS C（CC.COM）が見つかりません。「CP/M」タブの「標準ファイル」で入れ直してください。';return}
 const f=cpmName();if(!f){msg.textContent=`下の保存欄のファイル名が正しくありません（例 C:PROG.${ext}、名前は英数字8文字まで）。`;return}
 const n=f.n,t=src.value.replace(/\r?\n/g,'\r\n');if(/[^\x00-\x7f]/.test(t)){msg.textContent='CP/M では半角の英数字・記号（ASCII）だけが使えます。日本語などの全角文字を消してください。';return}
 const u=new Uint8Array(((t.length+1+127)>>7)<<7).fill(0x1A);for(let i=0;i<t.length;i++)u[i]=t.charCodeAt(i);let e=CPM.writeFile(2,0,n+'.'+ext,u);if(e){msg.textContent='保存できませんでした：'+e;return}
-const cmds=C?['CC '+n,'CLINK '+n].concat(run?[n]:[]):run?['BASIC '+n]:[];let m=`CP/M の C:${n}.${ext} に保存しました。`+(f.d!==2?'（BASIC と C のファイルは C: に置きます）':'');
+const cmds=SC?['SMALLC '+n,'ASM '+n+'.CCZ','LOAD '+n].concat(run?[n]:[]):C?['CC '+n,'CLINK '+n].concat(run?[n]:[]):run?['BASIC '+n]:[];let m=`CP/M の C:${n}.${ext} に保存しました。`+(f.d!==2?'（BASIC と C のファイルは C: に置きます）':'');
 if(cmds.length){const sub=new Uint8Array(128*cmds.length);cmds.slice().reverse().forEach((c,i)=>{sub[i*128]=c.length;for(let j=0;j<c.length;j++)sub[i*128+1+j]=c.charCodeAt(j)});e=CPM.writeFile(0,cpmActive()?mem[4]>>4:0,'$$$.SUB',sub);if(e){msg.textContent=m+' 自動実行の準備に失敗しました：'+e;return}
-m+=` CP/M が「${cmds.join('」→「')}」を順に自動で実行します。`+(C?'コンパイルやリンクの誤りは画面に出ます。':'終わったら BYE で CP/M に戻ります。')}else m+=` CP/M で「BASIC ${n}」と打つと実行します。`;
+m+=` CP/M が「${cmds.join('」→「')}」を順に自動で実行します。`+(SC?'コンパイルの誤りは画面に出ます。'+(speed!=='max'?'2 MHz では 1 本に 30 秒ほどかかります。速度を「最高速」にすると数秒です。':''):C?'コンパイルやリンクの誤りは画面に出ます。':'終わったら BYE で CP/M に戻ります。')}else m+=` CP/M で「BASIC ${n}」と打つと実行します。`;
 CPM.refresh();if(mode!=='cpm'){msg.textContent=m+'（BASIC と C は CP/M で動くので、モードを CP/M 2.2 に切り替えました）';setMode('cpm')}else{msg.textContent=m;if(cpmActive())cpmWarm();else reset()}crt.focus()}
 $('dssave').addEventListener('click',e=>{if(mode!=='cpm'&&!cpmLang())return;e.stopImmediatePropagation();const m=$('dsmsg'),f=cpmName();if(!f||!f.e||f.d>=CPM.DRV.length){m.textContent='ファイル名が正しくありません（例 C:PROG.PLM、名前8文字・拡張子3文字まで）';return}const t=src.value.replace(/\r?\n/g,'\r\n');const u=new Uint8Array(((t.length+1+127)>>7)<<7).fill(0x1A);for(let i=0;i<t.length;i++)u[i]=t.charCodeAt(i)&127;const er=CPM.writeFile(f.d,0,f.n+'.'+f.e,u);CPM.refresh();m.textContent=er?'保存できませんでした：'+er:`CP/M の ${f.dl}${f.n}.${f.e} に保存しました（${u.length} バイト）。`+(cpmActive()?'CP/M をウォームブートしました。':'');if(!er)cpmWarm()},true);
 dsTarget();
@@ -167,13 +169,13 @@ const src=$('src');
 // 言語（アセンブラ / PL/M-80）
 const PLM_SAMPLES=Object.entries(typeof ISIS_FILES!=='undefined'?ISIS_FILES:{}).filter(([k])=>k.endsWith('.PLM')).map(([k,v])=>({name:k,src:v}));
 const BAS_SAMPLES=Object.entries(typeof ISIS_FILES!=='undefined'?ISIS_FILES:{}).filter(([k])=>k.endsWith('.BAS')).map(([k,v])=>({name:k,src:v,file:k}));
-let lang='asm';try{const l=localStorage.getItem('i8080-lang');if(['asm','plm','basic','c'].includes(l))lang=l}catch(e){}
-const srcKey=()=>({asm:'i8080-src',plm:'i8080-plm',basic:'i8080-bas',c:'i8080-c'})[lang];
-const curSamples=()=>({asm:SAMPLES,plm:PLM_SAMPLES,basic:BAS_SAMPLES,c:typeof C_SAMPLES!=='undefined'?C_SAMPLES:[]})[lang];
+let lang='asm';try{const l=localStorage.getItem('i8080-lang');if(['asm','plm','basic','c','smallc'].includes(l))lang=l}catch(e){}
+const srcKey=()=>({asm:'i8080-src',plm:'i8080-plm',basic:'i8080-bas',c:'i8080-c',smallc:'i8080-sc'})[lang];
+const curSamples=()=>({asm:SAMPLES,plm:PLM_SAMPLES,basic:BAS_SAMPLES,c:typeof C_SAMPLES!=='undefined'?C_SAMPLES:[],smallc:typeof SC_SAMPLES!=='undefined'?SC_SAMPLES:[]})[lang];
 function setLang(l,init){if(!init)save();lang=l;$('lang').value=l;try{localStorage.setItem('i8080-lang',l)}catch(e){}
-const B=l==='basic';$('asm').textContent=B?'CP/M ディスクに保存':l==='asm'?'アセンブル':'コンパイル';$('asmrun').textContent=B?'実行':l==='asm'?'アセンブルして実行':'コンパイルして実行';$('tohex').hidden=B||l==='c';
-src.setAttribute('aria-label',{asm:'アセンブリのソース',plm:'PL/M-80 のソース',basic:'BASIC のソース',c:'C のソース'}[l]);
-const dn=$('dsname');if(dn)dn.value=dn.value.replace(/\.(ASM|PLM|BAS|C)$/i,{asm:'.ASM',plm:'.PLM',basic:'.BAS',c:'.C'}[l]);dsTarget();
+const B=l==='basic';$('asm').textContent=B?'CP/M ディスクに保存':l==='asm'?'アセンブル':'コンパイル';$('asmrun').textContent=B?'実行':l==='asm'?'アセンブルして実行':'コンパイルして実行';$('tohex').hidden=B||l==='c'||l==='smallc';
+src.setAttribute('aria-label',{asm:'アセンブリのソース',plm:'PL/M-80 のソース',basic:'BASIC のソース',c:'C のソース',smallc:'Small-C のソース'}[l]);
+const dn=$('dsname');if(dn)dn.value=dn.value.replace(/\.(ASM|PLM|BAS|C)$/i,{asm:'.ASM',plm:'.PLM',basic:'.BAS',c:'.C',smallc:'.C'}[l]);dsTarget();
 $('sample').innerHTML='<option value="">サンプルを選ぶ…</option>'+curSamples().map((s,i)=>`<option value="${i}">${s.name}</option>`).join('');
 let v=null;try{v=localStorage.getItem(srcKey())}catch(e){}src.value=v||(curSamples()[0]||{src:''}).src;
 $('asmerr').hidden=true;$('asmmsg').textContent='';$('lst').textContent='';lastAsm=null}
